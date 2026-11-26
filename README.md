@@ -20,8 +20,8 @@ cp .env.example .env
 | No | Modul | Status | Referensi SRS |
 | :---: | :--- | :---: | :--- |
 | **1** | Inisialisasi Proyek & Konfigurasi | ✅ Selesai | Sec 2.4, Sec 4.3 |
-| **2** | Skema DDL MySQL (9 Tabel) & Pool `db.js` | ⏳ Berikutnya | Fig B2, Sec 6.2 (`DR-01..05`) |
-| **3** | Seeder Data Demo (`ADMIN`, `ASISTEN`, `SISWA`) | ⏳ Menunggu | Sec 2.3 |
+| **2** | Skema DDL MySQL (9 Tabel) & Pool `db.js` | ✅ Selesai | Fig B2, Sec 6.2 (`DR-01..05`) |
+| **3** | Seeder Data Demo (`ADMIN`, `ASISTEN`, `SISWA`) | ⏳ Berikutnya | Sec 2.3 |
 | **4** | Express App Entry & `/api/health` | ⏳ Menunggu | Sec 4.4 (`NFR-03..05`) |
 | **5** | JWT Config & RBAC Middleware | ⏳ Menunggu | Sec 3.1, Sec 5.3 (`NFR-13..16`) |
 | **6** | Auth Controller (`register`, `login`, `refresh`, `logout`) | ⏳ Menunggu | `FR-01..09` |
