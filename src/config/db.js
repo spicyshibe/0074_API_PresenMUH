@@ -7,12 +7,20 @@ types.setTypeParser(1083, (val) => val);
 // Parse BIGINT / INT8 (20) to JS integer for exact IDR currency values (BR-04, NFR-12)
 types.setTypeParser(20, (val) => (val === null ? null : parseInt(val, 10)));
 
-const useSsl = process.env.DB_SSL !== 'false';
+const dbUrl = (process.env.DATABASE_URL || '').trim();
+const host = (process.env.DB_HOST || '127.0.0.1').trim();
+const isLocalTarget = dbUrl
+  ? /@(localhost|127\.0\.0\.1)(:|\/|$)/i.test(dbUrl)
+  : ['127.0.0.1', 'localhost'].includes(host);
 
-const baseConfig = process.env.DATABASE_URL
-  ? { connectionString: process.env.DATABASE_URL }
+// Enable SSL automatically for remote/Supabase hosts; disable for local PostgreSQL unless forced
+const sslFlag = (process.env.DB_SSL || '').trim().toLowerCase();
+const useSsl = sslFlag === 'false' ? false : sslFlag === 'require' ? true : !isLocalTarget;
+
+const baseConfig = dbUrl
+  ? { connectionString: dbUrl }
   : {
-      host: process.env.DB_HOST || '127.0.0.1',
+      host,
       port: Number(process.env.DB_PORT || 5432),
       user: process.env.DB_USER || 'postgres',
       password: process.env.DB_PASSWORD || '',
