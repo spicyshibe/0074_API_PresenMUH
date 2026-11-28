@@ -1,28 +1,28 @@
 # PresenMUH REST API (`PresenMUH_API`)
 
-Backend REST API berbasis **Node.js + Express.js + MySQL 8.0** untuk sistem **PresenMUH (Sistem Presensi Asisten Dosen)** sesuai kontrak spesifikasi `SRS v1.0`.
+Backend REST API berbasis **Node.js + Express.js + PostgreSQL (Supabase)** yang siap di-deploy ke **Vercel Serverless** untuk sistem **PresenMUH (Sistem Presensi Asisten Dosen)** sesuai ketentuan PAM 2026.
 
-## Prasyarat Lingkungan (macOS Homebrew)
-Pastikan `node`, `npm`, dan `mysql` sudah terpasang sebelum menjalankan server:
-```bash
-brew install node mysql
-brew services start mysql
-```
+## Prasyarat Lingkungan
+- **Node.js** v18+ LTS (atau v20/v26+)
+- **Database Cloud:** Akun & Project **Supabase** (PostgreSQL) — *atau PostgreSQL lokal*
+- **Deployment:** **Vercel** (`vercel.json` + `/api/index.js`)
 
 ## Setup Awal
 ```bash
+cd PresenMUH_API
 npm install
-cp .env.example .env
-# Sesuaikan DB_PASSWORD dan JWT secret pada .env
+cp -n .env.example .env
+# Isi DATABASE_URL dari Supabase Dashboard (Connect -> Session/Transaction Pooler URI)
+# dan isi JWT_ACCESS_SECRET + JWT_REFRESH_SECRET pada .env
 ```
 
 ## Progres Modul Backend
 | No | Modul | Status | Referensi SRS |
 | :---: | :--- | :---: | :--- |
-| **1** | Inisialisasi Proyek & Konfigurasi | ✅ Selesai | Sec 2.4, Sec 4.3 |
-| **2** | Skema DDL MySQL (9 Tabel) & Pool `db.js` | ✅ Selesai | Fig B2, Sec 6.2 (`DR-01..05`) |
-| **3** | Seeder Data Demo (`ADMIN`, `ASISTEN`, `SISWA`) | ⏳ Berikutnya | Sec 2.3 |
-| **4** | Express App Entry & `/api/health` | ⏳ Menunggu | Sec 4.4 (`NFR-03..05`) |
+| **1** | Inisialisasi Proyek, `pg` Driver & Konfigurasi Vercel | ✅ Selesai | Sec 2.4, Sec 4.3 |
+| **2** | Pool PostgreSQL/Supabase (`db.js`) & Skema DDL PostgreSQL (9 Tabel) | 🔄 Migrasi ke Postgres | Fig B2, Sec 6.2 (`DR-01..05`) |
+| **3** | Seeder Data Demo (`ADMIN`, `ASISTEN`, `SISWA`) | ⏳ Menunggu Migrasi `pg` | Sec 2.3 |
+| **4** | Express App Entry (`src/app.js`, `api/index.js`) & `/api/health` | ⏳ Menunggu | Sec 4.4 (`NFR-03..05`) |
 | **5** | JWT Config & RBAC Middleware | ⏳ Menunggu | Sec 3.1, Sec 5.3 (`NFR-13..16`) |
 | **6** | Auth Controller (`register`, `login`, `refresh`, `logout`) | ⏳ Menunggu | `FR-01..09` |
 | **7** | User CRUDS (Siswa & Asisten) | ⏳ Menunggu | `FR-10..15`, `FR-23..25` |

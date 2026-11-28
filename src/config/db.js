@@ -1,28 +1,54 @@
-const mysql = require('mysql2/promise');
+const { Pool, types } = require('pg');
 require('dotenv').config();
 
-const pool = mysql.createPool({
-  host: process.env.DB_HOST || '127.0.0.1',
-  port: Number(process.env.DB_PORT || 3306),
-  user: process.env.DB_USER || 'root',
-  password: process.env.DB_PASSWORD || '',
-  database: process.env.DB_NAME || 'presenmuh_db',
-  waitForConnections: true,
-  connectionLimit: 10,
-  queueLimit: 0,
-  timezone: '+07:00',
-  dateStrings: true,
-});
+// Preserve DATE (1082) and TIME (1083) as raw strings without UTC Date conversion (NFR-04, BR-02)
+types.setTypeParser(1082, (val) => val);
+types.setTypeParser(1083, (val) => val);
+// Parse BIGINT / INT8 (20) to JS integer for exact IDR currency values (BR-04, NFR-12)
+types.setTypeParser(20, (val) => (val === null ? null : parseInt(val, 10)));
+
+const useSsl = process.env.DB_SSL !== 'false';
+
+const baseConfig = process.env.DATABASE_URL
+  ? { connectionString: process.env.DATABASE_URL }
+  : {
+      host: process.env.DB_HOST || '127.0.0.1',
+      port: Number(process.env.DB_PORT || 5432),
+      user: process.env.DB_USER || 'postgres',
+      password: process.env.DB_PASSWORD || '',
+      database: process.env.DB_NAME || 'presenmuh_db',
+    };
+
+const poolConfig = {
+  ...baseConfig,
+  ssl: useSsl ? { rejectUnauthorized: false } : false,
+  max: Number(process.env.DB_POOL_MAX || 5),
+  idleTimeoutMillis: 30000,
+  connectionTimeoutMillis: 10000,
+};
+
+// Reuse singleton Pool across warm Vercel Serverless invocations
+const globalForPg = globalThis;
+const pool = globalForPg.__presenmuhPgPool || new Pool(poolConfig);
+
+if (!globalForPg.__presenmuhPgPool) {
+  pool.on('connect', (client) => {
+    client.query("SET TIME ZONE 'Asia/Jakarta'").catch((err) => {
+      console.error('Failed to set PostgreSQL session timezone:', err.message);
+    });
+  });
+  globalForPg.__presenmuhPgPool = pool;
+}
 
 /**
- * Verifies MySQL pool connectivity at server startup.
+ * Verifies PostgreSQL pool connectivity.
  */
 async function testConnection() {
-  const conn = await pool.getConnection();
+  const client = await pool.connect();
   try {
-    await conn.query('SELECT 1');
+    await client.query('SELECT 1');
   } finally {
-    conn.release();
+    client.release();
   }
 }
 
