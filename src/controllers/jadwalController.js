@@ -5,13 +5,16 @@ const {
   requireNonEmpty,
   validatePositiveInt,
   normalizeTime,
+  validateDateString,
   parsePagination,
 } = require('../utils/validation');
 const { withTransaction, assertScheduleAccess } = require('../utils/dbHelpers');
 const { recomputePayrollForSchedule } = require('../utils/payroll');
+const { syncMeetingSlotsForJadwal } = require('../utils/scheduleMeetings');
 
 /**
- * GET /api/jadwal?q=... (FR-28, FR-31)
+ * GET /api/jadwal?q=...
+ * ADMIN sees all course schedules; ASISTEN only sees courses assigned by ADMIN.
  */
 async function listJadwal(req, res, next) {
   try {
@@ -70,7 +73,7 @@ async function listJadwal(req, res, next) {
 }
 
 /**
- * GET /api/jadwal/:id (FR-28)
+ * GET /api/jadwal/:id
  */
 async function getJadwalById(req, res, next) {
   try {
@@ -97,17 +100,21 @@ async function getJadwalById(req, res, next) {
 }
 
 /**
- * POST /api/jadwal (FR-26, FR-27)
+ * POST /api/jadwal (ADMIN only — creates course schedule, assigns assistant, sets salary rate)
  */
 async function createJadwal(req, res, next) {
   try {
+    if (req.user.role !== 'ADMIN') {
+      throw new AppError(403, 'FORBIDDEN', 'Hanya Admin yang dapat menambahkan mata kuliah dan menentukan tarif asisten.');
+    }
+
     const matakuliah = requireNonEmpty(req.body.matakuliah, 'matakuliah');
     const kelas = requireNonEmpty(req.body.kelas, 'kelas');
     const hari = requireNonEmpty(req.body.hari, 'hari');
     const jamMulai = normalizeTime(req.body.jam_mulai, 'jam_mulai');
     const jamSelesai = normalizeTime(req.body.jam_selesai, 'jam_selesai');
     if (jamSelesai <= jamMulai) {
-      throw new AppError(400, 'INVALID_TIME_RANGE', 'Jam selesai harus lebih besar dari jam mulai (FR-27).');
+      throw new AppError(400, 'INVALID_TIME_RANGE', 'Jam selesai harus lebih besar dari jam mulai.');
     }
     const ruangan = requireNonEmpty(req.body.ruangan, 'ruangan');
     const targetPertemuan = req.body.target_pertemuan !== undefined ? validatePositiveInt(req.body.target_pertemuan, 'target_pertemuan') : 8;
@@ -116,11 +123,7 @@ async function createJadwal(req, res, next) {
       throw new AppError(400, 'VALIDATION_ERROR', 'Tarif per pertemuan harus berupa bilangan bulat >= 0.');
     }
     const dynamicFields = parseDynamicFields(req.body.dynamic_fields);
-
-    let idAsisten = req.user.id;
-    if (req.user.role === 'ADMIN' && req.body.id_asisten !== undefined) {
-      idAsisten = validatePositiveInt(req.body.id_asisten, 'id_asisten');
-    }
+    const idAsisten = validatePositiveInt(req.body.id_asisten, 'id_asisten');
 
     const created = await withTransaction(async (client) => {
       const { rows: [asisten] } = await client.query(
@@ -150,13 +153,14 @@ async function createJadwal(req, res, next) {
         ]
       );
 
+      await syncMeetingSlotsForJadwal(client, jadwal);
       await recomputePayrollForSchedule(client, jadwal.id);
       return jadwal;
     });
 
     res.status(201).json({
       success: true,
-      message: 'Jadwal perkuliahan berhasil ditambahkan.',
+      message: 'Mata kuliah dan jadwal asistensi berhasil ditambahkan.',
       data: created,
     });
   } catch (err) {
@@ -165,10 +169,14 @@ async function createJadwal(req, res, next) {
 }
 
 /**
- * PUT /api/jadwal/:id (FR-29)
+ * PUT /api/jadwal/:id (ADMIN only — edits course schedule, assigned assistant, and salary rate)
  */
 async function updateJadwal(req, res, next) {
   try {
+    if (req.user.role !== 'ADMIN') {
+      throw new AppError(403, 'FORBIDDEN', 'Hanya Admin yang dapat mengubah mata kuliah, penugasan asisten, atau tarif gaji.');
+    }
+
     const jadwalId = validatePositiveInt(req.params.id, 'id');
 
     const updated = await withTransaction(async (client) => {
@@ -194,7 +202,7 @@ async function updateJadwal(req, res, next) {
           : existing.dynamic_fields;
 
       let idAsisten = existing.id_asisten;
-      if (req.user.role === 'ADMIN' && req.body.id_asisten !== undefined) {
+      if (req.body.id_asisten !== undefined) {
         idAsisten = validatePositiveInt(req.body.id_asisten, 'id_asisten');
         const { rows: [asisten] } = await client.query(
           'SELECT id, role FROM users WHERE id = $1',
@@ -232,13 +240,14 @@ async function updateJadwal(req, res, next) {
           [jadwalId, existing.id_asisten]
         );
       }
+      await syncMeetingSlotsForJadwal(client, row);
       await recomputePayrollForSchedule(client, jadwalId);
       return row;
     });
 
     res.json({
       success: true,
-      message: 'Jadwal perkuliahan berhasil diperbarui.',
+      message: 'Mata kuliah dan jadwal asistensi berhasil diperbarui.',
       data: updated,
     });
   } catch (err) {
@@ -247,21 +256,143 @@ async function updateJadwal(req, res, next) {
 }
 
 /**
- * DELETE /api/jadwal/:id (FR-30)
+ * DELETE /api/jadwal/:id (ADMIN only)
  */
 async function deleteJadwal(req, res, next) {
   try {
+    if (req.user.role !== 'ADMIN') {
+      throw new AppError(403, 'FORBIDDEN', 'Hanya Admin yang dapat menghapus mata kuliah dan jadwal asistensi.');
+    }
     const jadwalId = validatePositiveInt(req.params.id, 'id');
     await assertScheduleAccess(pool, jadwalId, req.user);
 
     await pool.query('DELETE FROM jadwal WHERE id = $1', [jadwalId]);
     res.json({
       success: true,
-      message: 'Jadwal perkuliahan berhasil dihapus.',
+      message: 'Mata kuliah dan jadwal asistensi berhasil dihapus.',
     });
   } catch (err) {
     next(err);
   }
 }
 
-module.exports = { listJadwal, getJadwalById, createJadwal, updateJadwal, deleteJadwal };
+/**
+ * GET /api/jadwal/:jadwalId/pertemuan?q=...
+ * Lists per-meeting schedules (Pertemuan 1..N) for an assigned course.
+ */
+async function listPertemuanJadwal(req, res, next) {
+  try {
+    const jadwalId = validatePositiveInt(req.params.jadwalId, 'jadwalId');
+    const jadwal = await assertScheduleAccess(pool, jadwalId, req.user);
+    await syncMeetingSlotsForJadwal(pool, jadwal);
+
+    const conditions = ['jp.id_jadwal = $1'];
+    const params = [jadwalId];
+
+    if (req.query.q && String(req.query.q).trim() !== '') {
+      const q = `%${String(req.query.q).trim()}%`;
+      params.push(q);
+      const idx = params.length;
+      conditions.push(
+        `(jp.pertemuan_ke::text ILIKE $${idx} OR jp.hari ILIKE $${idx} OR jp.ruangan ILIKE $${idx} OR jp.catatan_perubahan ILIKE $${idx} OR jp.tanggal_pertemuan::text ILIKE $${idx})`
+      );
+    }
+
+    const { rows } = await pool.query(
+      `SELECT jp.*, j.matakuliah, j.kelas
+       FROM jadwal_pertemuan jp
+       JOIN jadwal j ON j.id = jp.id_jadwal
+       WHERE ${conditions.join(' AND ')}
+       ORDER BY jp.pertemuan_ke ASC`,
+      params
+    );
+
+    res.json({ success: true, data: rows });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * PUT /api/jadwal/:jadwalId/pertemuan/:pertemuanId
+ * Lets the assigned ASISTEN (or ADMIN) adjust day, date, time range, or room for a specific meeting.
+ */
+async function updatePertemuanJadwal(req, res, next) {
+  try {
+    const jadwalId = validatePositiveInt(req.params.jadwalId, 'jadwalId');
+    const pertemuanId = validatePositiveInt(req.params.pertemuanId, 'pertemuanId');
+    await assertScheduleAccess(pool, jadwalId, req.user);
+
+    const { rows: [existing] } = await pool.query(
+      'SELECT * FROM jadwal_pertemuan WHERE id = $1 AND id_jadwal = $2',
+      [pertemuanId, jadwalId]
+    );
+    if (!existing) {
+      throw new AppError(404, 'PERTEMUAN_NOT_FOUND', 'Jadwal pertemuan tidak ditemukan.');
+    }
+
+    const hari = req.body.hari !== undefined ? requireNonEmpty(req.body.hari, 'hari') : existing.hari;
+    let tanggalPertemuan = existing.tanggal_pertemuan;
+    if (req.body.tanggal_pertemuan !== undefined) {
+      tanggalPertemuan =
+        req.body.tanggal_pertemuan === null || String(req.body.tanggal_pertemuan).trim() === ''
+          ? null
+          : validateDateString(req.body.tanggal_pertemuan, 'tanggal_pertemuan');
+    }
+
+    const jamMulai = req.body.jam_mulai !== undefined ? normalizeTime(req.body.jam_mulai, 'jam_mulai') : existing.jam_mulai;
+    const jamSelesai = req.body.jam_selesai !== undefined ? normalizeTime(req.body.jam_selesai, 'jam_selesai') : existing.jam_selesai;
+    if (jamSelesai <= jamMulai) {
+      throw new AppError(400, 'INVALID_TIME_RANGE', 'Jam selesai pertemuan harus lebih besar dari jam mulai.');
+    }
+
+    const ruangan = req.body.ruangan !== undefined ? requireNonEmpty(req.body.ruangan, 'ruangan') : existing.ruangan;
+    const catatanPerubahan =
+      req.body.catatan_perubahan !== undefined
+        ? req.body.catatan_perubahan === null
+          ? null
+          : String(req.body.catatan_perubahan).trim()
+        : existing.catatan_perubahan;
+    const dynamicFields =
+      req.body.dynamic_fields !== undefined
+        ? parseDynamicFields(req.body.dynamic_fields)
+        : existing.dynamic_fields;
+
+    const { rows: [updated] } = await pool.query(
+      `UPDATE jadwal_pertemuan
+       SET hari = $1, tanggal_pertemuan = $2, jam_mulai = $3, jam_selesai = $4,
+           ruangan = $5, catatan_perubahan = $6, dynamic_fields = $7::jsonb
+       WHERE id = $8 AND id_jadwal = $9
+       RETURNING *`,
+      [
+        hari,
+        tanggalPertemuan,
+        jamMulai,
+        jamSelesai,
+        ruangan,
+        catatanPerubahan,
+        dynamicFields ? JSON.stringify(dynamicFields) : null,
+        pertemuanId,
+        jadwalId,
+      ]
+    );
+
+    res.json({
+      success: true,
+      message: `Jadwal Pertemuan ${updated.pertemuan_ke} berhasil diperbarui.`,
+      data: updated,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+module.exports = {
+  listJadwal,
+  getJadwalById,
+  createJadwal,
+  updateJadwal,
+  deleteJadwal,
+  listPertemuanJadwal,
+  updatePertemuanJadwal,
+};
