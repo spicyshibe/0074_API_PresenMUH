@@ -12,7 +12,7 @@ async function initDb() {
   try {
     client = await pool.connect();
     await client.query(sql);
-    console.log('PostgreSQL schema initialized successfully (9 tables ready).');
+    console.log('PostgreSQL schema initialized successfully (7 tables ready).');
   } catch (err) {
     console.error('Schema initialization failed:', err.code || err.message);
     if (err.code === '3D000') {
