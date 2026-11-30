@@ -11,8 +11,8 @@ Backend REST API berbasis **Node.js + Express.js + PostgreSQL (Supabase)** yang 
 1. **`ASISTEN` (Asisten Dosen):**
    - Registrasi, login, refresh token otomatis, & logout.
    - Melihat **Jadwal Asistensi** mata kuliah yang telah di-*assign* oleh `ADMIN` (Asisten tidak dapat menambah/mengedit/menghapus mata kuliah atau tarif gaji sendiri).
-   - Mengubah **Jadwal Tiap Pertemuan** (`GET/PUT /api/jadwal/:jadwalId/pertemuan`) pada mata kuliah miliknya (misal memundurkan jam pertemuan tertentu dari `08:50` ke `10:00` karena kendala lapangan).
-   - **CRUDS Judul Materi Perkuliahan 1–8** (`/api/materi`) & **CRUDS Presensi Kehadiran Asisten** (`/api/presensi`) melalui jadwal yang diampu.
+   - Mengelola **Atur Pertemuan & Materi (1–16)** (`GET/POST/PUT/DELETE /api/jadwal/:jadwalId/pertemuan`) pada mata kuliah miliknya (ubah hari, tanggal, jam, ruang, serta judul & deskripsi materi pertemuan 1–16).
+   - Memperbarui **Presensi Kehadiran Asisten** (`/api/presensi`) yang terbentuk otomatis sesuai sesi/pertemuan (`BELUM_ABSEN`/`HADIR`/`IZIN`/`SAKIT`, jam masuk/keluar, deskripsi, dengan tanggal otomatis mengikuti sesi pertemuan).
    - Melihat rekap kehadiran & estimasi gaji 8 pertemuan miliknya sendiri (read-only) + ekspor PDF/CSV.
 2. **`ADMIN` (Pengelola Laboratorium):**
    - **CRUDS Akun Asisten** (`/api/users`) — tambah user baru asisten, ubah profil, hapus, & cari.
@@ -42,7 +42,7 @@ Backend REST API berbasis **Node.js + Express.js + PostgreSQL (Supabase)** yang 
 | Role | Username | NIM / ID | Keterangan |
 | :--- | :--- | :--- | :--- |
 | `ADMIN` | `admin1` | `ADM001` | Kelola Akun Asisten, Rekap Kehadiran & CRUDS Gaji 8 Pertemuan |
-| `ASISTEN` | `asisten1` | `20220140166` | Mengampu Jadwal TI-A (2 sesi HADIR + 1 sesi IZIN) |
+| `ASISTEN` | `asisten1` | `20220140166` | Mengampu Implementasi Basis Data TI-A (16 pertemuan + materi, 2 sesi HADIR) |
 | `ASISTEN` | `asisten2` | `20220140100` | Mengampu Jadwal TI-B (1 sesi HADIR) |
 | `ASISTEN` | `asisten3` | `20220140112` | Mengampu Jadwal TI-C (0 sesi) |
 
@@ -55,7 +55,6 @@ Backend REST API berbasis **Node.js + Express.js + PostgreSQL (Supabase)** yang 
 - **Health:** `GET /api/health`
 - **Auth (`ADMIN` & `ASISTEN`):** `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/refresh-token`, `POST /api/auth/logout`, `GET /api/auth/me`
 - **CRUDS User Asisten (`ADMIN`):** `GET/POST /api/users`, `GET/PUT/DELETE /api/users/:id`
-- **CRUDS Jadwal Asistensi (`ADMIN` CRUDS penuh, `ASISTEN` baca & atur tiap pertemuan):** `GET /api/jadwal`, `POST/PUT/DELETE /api/jadwal(/:id)` *(Admin)*, `GET /api/jadwal/:jadwalId/pertemuan`, `PUT /api/jadwal/:jadwalId/pertemuan/:pertemuanId` *(Asisten & Admin)*
-- **CRUDS Materi 1–8 (`ASISTEN` & `ADMIN`):** `GET/POST /api/materi`, `GET/PUT/DELETE /api/materi/:id`
-- **CRUDS Presensi Asisten (`ASISTEN` & `ADMIN`):** `GET /api/presensi/prepare/:jadwalId`, `GET/POST /api/presensi`, `GET/PUT/DELETE /api/presensi/:id`
+- **CRUDS Jadwal Asistensi & Atur Pertemuan + Materi (1–16):** `GET /api/jadwal`, `POST/PUT/DELETE /api/jadwal(/:id)` *(Admin)*, `GET/POST/PUT/DELETE /api/jadwal/:jadwalId/pertemuan(/:pertemuanId)` *(Asisten & Admin)*
+- **Presensi Asisten Otomatis (`ASISTEN` & `ADMIN`):** `GET/POST /api/presensi`, `GET/PUT/DELETE /api/presensi/:id` *(reset ke `BELUM_ABSEN`)*
 - **Rekap & CRUDS Gaji 8 Pertemuan:** `GET /api/rekap/kehadiran`, `GET/POST /api/rekap/gaji`, `GET/PUT/DELETE /api/rekap/gaji/:id`, `PUT /api/rekap/gaji/:id/status`
