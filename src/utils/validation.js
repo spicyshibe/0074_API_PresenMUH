@@ -7,7 +7,7 @@ class AppError extends Error {
 }
 
 const VALID_ROLES = ['ADMIN', 'ASISTEN'];
-const VALID_ATTENDANCE_STATUS = ['HADIR', 'IZIN', 'SAKIT'];
+const VALID_ATTENDANCE_STATUS = ['BELUM_ABSEN', 'HADIR', 'IZIN', 'SAKIT'];
 const VALID_PAYMENT_STATUS = ['BELUM_DIBAYAR', 'SUDAH_DIBAYAR'];
 
 /**
