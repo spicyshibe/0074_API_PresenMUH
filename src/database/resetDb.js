@@ -28,7 +28,7 @@ async function resetDb() {
     client = await pool.connect();
     await client.query(dropSql);
     await client.query(schemaSql);
-    console.log('PostgreSQL database reset successfully (8 tables recreated).');
+    console.log('PostgreSQL database reset successfully (6 tables recreated).');
   } catch (err) {
     console.error('Database reset failed:', err.code || err.message);
     process.exitCode = 1;

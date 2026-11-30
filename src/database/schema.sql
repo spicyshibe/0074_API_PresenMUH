@@ -1,9 +1,8 @@
 -- PresenMUH PostgreSQL / Supabase Schema (Presensi & Penggajian Asisten Dosen)
 -- Compatible with Supabase SQL Editor and PostgreSQL 15+
 
--- Remove legacy student/enrollment tables if present from earlier prototype
-DROP TABLE IF EXISTS presensi_detail CASCADE;
-DROP TABLE IF EXISTS enrollments CASCADE;
+-- Remove legacy student/enrollment and separate materi tables if present
+DROP TABLE IF EXISTS presensi_detail, enrollments, presensi_materi, materi CASCADE;
 
 -- Shared trigger function to automatically maintain updated_at
 CREATE OR REPLACE FUNCTION set_updated_at()
@@ -58,7 +57,7 @@ CREATE TABLE IF NOT EXISTS jadwal (
   jam_mulai TIME NOT NULL,
   jam_selesai TIME NOT NULL,
   ruangan VARCHAR(50) NOT NULL,
-  target_pertemuan INT NOT NULL DEFAULT 8 CHECK (target_pertemuan BETWEEN 1 AND 16),
+  target_pertemuan INT NOT NULL DEFAULT 16 CHECK (target_pertemuan BETWEEN 1 AND 16),
   tarif_per_pertemuan BIGINT NOT NULL DEFAULT 50000 CHECK (tarif_per_pertemuan >= 0),
   dynamic_fields JSONB NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -71,16 +70,18 @@ CREATE TRIGGER trg_jadwal_updated_at
   BEFORE UPDATE ON jadwal
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
--- 3B. JADWAL_PERTEMUAN (Per-Meeting Schedule 1..N editable by assigned ASISTEN & ADMIN)
+-- 3B. JADWAL_PERTEMUAN (Unified Per-Meeting Schedule & Materi 1..16)
 CREATE TABLE IF NOT EXISTS jadwal_pertemuan (
   id SERIAL PRIMARY KEY,
   id_jadwal INT NOT NULL REFERENCES jadwal(id) ON DELETE CASCADE,
   pertemuan_ke INT NOT NULL CHECK (pertemuan_ke BETWEEN 1 AND 16),
   hari VARCHAR(20) NOT NULL,
-  tanggal_pertemuan DATE NULL,
+  tanggal_pertemuan DATE NOT NULL,
   jam_mulai TIME NOT NULL,
   jam_selesai TIME NOT NULL,
   ruangan VARCHAR(50) NOT NULL,
+  judul_materi VARCHAR(150) NOT NULL DEFAULT '',
+  deskripsi_materi TEXT NULL,
   catatan_perubahan TEXT NULL,
   dynamic_fields JSONB NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -94,38 +95,22 @@ CREATE TRIGGER trg_jadwal_pertemuan_updated_at
   BEFORE UPDATE ON jadwal_pertemuan
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
--- 4. MATERI PERKULIAHAN 1..8 (CRUDS 3 by ASISTEN & ADMIN)
-CREATE TABLE IF NOT EXISTS materi (
-  id SERIAL PRIMARY KEY,
-  id_jadwal INT NOT NULL REFERENCES jadwal(id) ON DELETE CASCADE,
-  pertemuan_ke INT NOT NULL CHECK (pertemuan_ke BETWEEN 1 AND 8),
-  judul_materi VARCHAR(150) NOT NULL,
-  deskripsi TEXT NULL,
-  dynamic_fields JSONB NULL,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-DROP TRIGGER IF EXISTS trg_materi_updated_at ON materi;
-CREATE TRIGGER trg_materi_updated_at
-  BEFORE UPDATE ON materi
-  FOR EACH ROW EXECUTE FUNCTION set_updated_at();
-
--- 5. PRESENSI KEHADIRAN ASISTEN DOSEN (CRUDS 4 — Office-Style Check-In/Out)
+-- 4. PRESENSI KEHADIRAN ASISTEN DOSEN (Auto-synced per jadwal_pertemuan)
 CREATE TABLE IF NOT EXISTS presensi (
   id SERIAL PRIMARY KEY,
   id_jadwal INT NOT NULL REFERENCES jadwal(id) ON DELETE CASCADE,
   id_asisten INT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  id_pertemuan INT NULL REFERENCES jadwal_pertemuan(id) ON DELETE CASCADE,
   pertemuan_ke INT NOT NULL CHECK (pertemuan_ke BETWEEN 1 AND 16),
   tanggal DATE NOT NULL,
-  jam_masuk TIME NOT NULL,
+  jam_masuk TIME NULL,
   jam_keluar TIME NULL,
-  status_kehadiran VARCHAR(20) NOT NULL DEFAULT 'HADIR' CHECK (status_kehadiran IN ('HADIR', 'IZIN', 'SAKIT')),
+  status_kehadiran VARCHAR(20) NOT NULL DEFAULT 'BELUM_ABSEN' CHECK (status_kehadiran IN ('BELUM_ABSEN', 'HADIR', 'IZIN', 'SAKIT')),
   catatan_kegiatan TEXT NULL,
   dynamic_fields JSONB NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  CONSTRAINT chk_presensi_jam CHECK (jam_keluar IS NULL OR jam_keluar > jam_masuk),
+  CONSTRAINT chk_presensi_jam CHECK (jam_masuk IS NULL OR jam_keluar IS NULL OR jam_keluar > jam_masuk),
   CONSTRAINT uq_presensi_jadwal_pertemuan UNIQUE (id_jadwal, pertemuan_ke)
 );
 
@@ -133,14 +118,6 @@ DROP TRIGGER IF EXISTS trg_presensi_updated_at ON presensi;
 CREATE TRIGGER trg_presensi_updated_at
   BEFORE UPDATE ON presensi
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();
-
--- 6. PRESENSI_MATERI (M:N Junction linking attendance logs to lesson topics)
-CREATE TABLE IF NOT EXISTS presensi_materi (
-  id SERIAL PRIMARY KEY,
-  id_presensi INT NOT NULL REFERENCES presensi(id) ON DELETE CASCADE,
-  id_materi INT NOT NULL REFERENCES materi(id) ON DELETE CASCADE,
-  CONSTRAINT uq_presensi_materi UNIQUE (id_presensi, id_materi)
-);
 
 -- 7. REKAP_GAJI (CRUDS 5 by ADMIN; Automated 8-Meeting Cap IDR Payroll)
 CREATE TABLE IF NOT EXISTS rekap_gaji (
