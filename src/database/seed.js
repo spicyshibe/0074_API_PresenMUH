@@ -153,7 +153,7 @@ async function seed() {
       await client.query(
         `UPDATE presensi
          SET status_kehadiran = 'HADIR',
-             jam_masuk = '08:48:00',
+             jam_masuk = '08:50:00',
              jam_keluar = '10:32:00',
              catatan_kegiatan = 'Membimbing praktik DDL PostgreSQL dan relasi FK.'
          WHERE id_jadwal = $1 AND pertemuan_ke = 1`,
@@ -171,7 +171,7 @@ async function seed() {
       await client.query(
         `UPDATE presensi
          SET status_kehadiran = 'HADIR',
-             jam_masuk = '12:55:00',
+             jam_masuk = '13:00:00',
              jam_keluar = '15:00:00',
              catatan_kegiatan = 'Setup Nginx reverse proxy server praktikum.'
          WHERE id_jadwal = $1 AND pertemuan_ke = 1`,
