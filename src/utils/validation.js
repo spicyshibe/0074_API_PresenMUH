@@ -6,9 +6,8 @@ class AppError extends Error {
   }
 }
 
-const VALID_ROLES = ['ADMIN', 'ASISTEN', 'SISWA'];
-const VALID_ENROLL_STATUS = ['NONAKTIF', 'AKTIF'];
-const VALID_ATTENDANCE_STATUS = ['HADIR', 'IZIN', 'SAKIT', 'ALPA'];
+const VALID_ROLES = ['ADMIN', 'ASISTEN'];
+const VALID_ATTENDANCE_STATUS = ['HADIR', 'IZIN', 'SAKIT'];
 const VALID_PAYMENT_STATUS = ['BELUM_DIBAYAR', 'SUDAH_DIBAYAR'];
 
 /**
@@ -79,6 +78,14 @@ function validatePositiveInt(val, fieldName) {
   return num;
 }
 
+function validateNonNegativeInt(val, fieldName) {
+  const num = Number(val);
+  if (!Number.isInteger(num) || num < 0) {
+    throw new AppError(400, 'VALIDATION_ERROR', `Field '${fieldName}' harus berupa bilangan bulat >= 0.`);
+  }
+  return num;
+}
+
 function normalizeTime(timeStr, fieldName) {
   const clean = requireNonEmpty(timeStr, fieldName);
   if (!/^\d{2}:\d{2}(:\d{2})?$/.test(clean)) {
@@ -126,13 +133,13 @@ function getWibNow() {
 module.exports = {
   AppError,
   VALID_ROLES,
-  VALID_ENROLL_STATUS,
   VALID_ATTENDANCE_STATUS,
   VALID_PAYMENT_STATUS,
   parseDynamicFields,
   requireNonEmpty,
   validateEmail,
   validatePositiveInt,
+  validateNonNegativeInt,
   normalizeTime,
   validateDateString,
   parsePagination,
