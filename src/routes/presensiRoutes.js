@@ -7,7 +7,6 @@ const router = express.Router();
 
 router.use(authMiddleware, requireRoles('ADMIN', 'ASISTEN'));
 
-router.get('/prepare/:jadwalId', presensiController.preparePresensi);
 router.get('/', presensiController.listPresensi);
 router.get('/:id', presensiController.getPresensiById);
 router.post('/', presensiController.createPresensi);
