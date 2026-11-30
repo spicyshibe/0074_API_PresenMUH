@@ -48,7 +48,8 @@ async function listJadwal(req, res, next) {
       `SELECT j.*,
               u.nama AS nama_asisten,
               u.nomor_induk AS nim_asisten,
-              (SELECT COUNT(*)::int FROM enrollments e WHERE e.id_jadwal = j.id AND e.status = 'AKTIF') AS siswa_aktif_count,
+              (SELECT COUNT(*)::int FROM materi m WHERE m.id_jadwal = j.id) AS materi_count,
+              (SELECT COUNT(CASE WHEN p.status_kehadiran = 'HADIR' THEN 1 END)::int FROM presensi p WHERE p.id_jadwal = j.id) AS hadir_count,
               (SELECT COUNT(*)::int FROM presensi p WHERE p.id_jadwal = j.id) AS sesi_terlaksana_count
        FROM jadwal j
        JOIN users u ON u.id = j.id_asisten
@@ -80,7 +81,8 @@ async function getJadwalById(req, res, next) {
       `SELECT j.*,
               u.nama AS nama_asisten,
               u.nomor_induk AS nim_asisten,
-              (SELECT COUNT(*)::int FROM enrollments e WHERE e.id_jadwal = j.id AND e.status = 'AKTIF') AS siswa_aktif_count,
+              (SELECT COUNT(*)::int FROM materi m WHERE m.id_jadwal = j.id) AS materi_count,
+              (SELECT COUNT(CASE WHEN p.status_kehadiran = 'HADIR' THEN 1 END)::int FROM presensi p WHERE p.id_jadwal = j.id) AS hadir_count,
               (SELECT COUNT(*)::int FROM presensi p WHERE p.id_jadwal = j.id) AS sesi_terlaksana_count
        FROM jadwal j
        JOIN users u ON u.id = j.id_asisten
@@ -191,13 +193,26 @@ async function updateJadwal(req, res, next) {
           ? parseDynamicFields(req.body.dynamic_fields)
           : existing.dynamic_fields;
 
+      let idAsisten = existing.id_asisten;
+      if (req.user.role === 'ADMIN' && req.body.id_asisten !== undefined) {
+        idAsisten = validatePositiveInt(req.body.id_asisten, 'id_asisten');
+        const { rows: [asisten] } = await client.query(
+          'SELECT id, role FROM users WHERE id = $1',
+          [idAsisten]
+        );
+        if (!asisten || asisten.role !== 'ASISTEN') {
+          throw new AppError(400, 'INVALID_ASISTEN', 'Pengguna pengampu jadwal harus memiliki peran ASISTEN.');
+        }
+      }
+
       const { rows: [row] } = await client.query(
         `UPDATE jadwal
-         SET matakuliah = $1, kelas = $2, hari = $3, jam_mulai = $4, jam_selesai = $5,
-             ruangan = $6, target_pertemuan = $7, tarif_per_pertemuan = $8, dynamic_fields = $9::jsonb
-         WHERE id = $10
+         SET id_asisten = $1, matakuliah = $2, kelas = $3, hari = $4, jam_mulai = $5, jam_selesai = $6,
+             ruangan = $7, target_pertemuan = $8, tarif_per_pertemuan = $9, dynamic_fields = $10::jsonb
+         WHERE id = $11
          RETURNING *`,
         [
+          idAsisten,
           matakuliah,
           kelas,
           hari,
@@ -211,6 +226,12 @@ async function updateJadwal(req, res, next) {
         ]
       );
 
+      if (idAsisten !== existing.id_asisten) {
+        await client.query(
+          'DELETE FROM rekap_gaji WHERE id_jadwal = $1 AND id_asisten = $2',
+          [jadwalId, existing.id_asisten]
+        );
+      }
       await recomputePayrollForSchedule(client, jadwalId);
       return row;
     });
