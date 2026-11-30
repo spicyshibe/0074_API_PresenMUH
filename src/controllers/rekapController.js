@@ -24,7 +24,7 @@ const REKAP_GAJI_SELECT = `
           WHERE p.id_jadwal = j.id AND p.id_asisten = rg.id_asisten) AS raw_hadir_count,
          (SELECT COUNT(*)::int
           FROM presensi p
-          WHERE p.id_jadwal = j.id AND p.id_asisten = rg.id_asisten) AS raw_sesi_count
+          WHERE p.id_jadwal = j.id AND p.id_asisten = rg.id_asisten AND p.status_kehadiran <> 'BELUM_ABSEN') AS raw_sesi_count
   FROM rekap_gaji rg
   JOIN users u ON u.id = rg.id_asisten
   JOIN jadwal j ON j.id = rg.id_jadwal
@@ -71,7 +71,7 @@ async function getRekapKehadiran(req, res, next) {
               (SELECT COUNT(CASE WHEN p.status_kehadiran = 'HADIR' THEN 1 END)::int FROM presensi p WHERE p.id_jadwal = j.id) AS total_hadir,
               (SELECT COUNT(CASE WHEN p.status_kehadiran = 'IZIN' THEN 1 END)::int FROM presensi p WHERE p.id_jadwal = j.id) AS total_izin,
               (SELECT COUNT(CASE WHEN p.status_kehadiran = 'SAKIT' THEN 1 END)::int FROM presensi p WHERE p.id_jadwal = j.id) AS total_sakit,
-              (SELECT COUNT(*)::int FROM presensi p WHERE p.id_jadwal = j.id) AS total_sesi_terlaksana
+              (SELECT COUNT(*)::int FROM presensi p WHERE p.id_jadwal = j.id AND p.status_kehadiran <> 'BELUM_ABSEN') AS total_sesi_terlaksana
        FROM jadwal j
        JOIN users u ON u.id = j.id_asisten
        ${whereClause}
@@ -84,18 +84,17 @@ async function getRekapKehadiran(req, res, next) {
 
     if (jadwalIds.length > 0) {
       const { rows: sessionRows } = await pool.query(
-        `SELECT p.id, p.id_jadwal, p.pertemuan_ke, p.tanggal, p.jam_masuk, p.jam_keluar,
+        `SELECT p.id, p.id_jadwal, p.pertemuan_ke,
+                COALESCE(jp.tanggal_pertemuan, p.tanggal) AS tanggal,
+                p.jam_masuk, p.jam_keluar,
                 p.status_kehadiran, p.catatan_kegiatan,
-                COALESCE(
-                  STRING_AGG(m.judul_materi, ', ' ORDER BY m.pertemuan_ke ASC),
-                  ''
-                ) AS materi_titles
+                COALESCE(jp.judul_materi, '') AS materi_titles
          FROM presensi p
-         LEFT JOIN presensi_materi pm ON pm.id_presensi = p.id
-         LEFT JOIN materi m ON m.id = pm.id_materi
-         WHERE p.id_jadwal = ANY($1::int[])
-         GROUP BY p.id
-         ORDER BY p.pertemuan_ke ASC, p.tanggal ASC`,
+         LEFT JOIN jadwal_pertemuan jp
+           ON jp.id = p.id_pertemuan
+           OR (p.id_pertemuan IS NULL AND jp.id_jadwal = p.id_jadwal AND jp.pertemuan_ke = p.pertemuan_ke)
+         WHERE p.id_jadwal = ANY($1::int[]) AND p.status_kehadiran <> 'BELUM_ABSEN'
+         ORDER BY p.pertemuan_ke ASC, tanggal ASC`,
         [jadwalIds]
       );
 
