@@ -9,7 +9,6 @@ const { notFoundHandler, errorHandler } = require('./middleware/errorMiddleware'
 const authRoutes = require('./routes/authRoutes');
 const userRoutes = require('./routes/userRoutes');
 const jadwalRoutes = require('./routes/jadwalRoutes');
-const materiRoutes = require('./routes/materiRoutes');
 const presensiRoutes = require('./routes/presensiRoutes');
 const rekapRoutes = require('./routes/rekapRoutes');
 
@@ -63,7 +62,6 @@ app.get('/api/health', async (_req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/jadwal', jadwalRoutes);
-app.use('/api/materi', materiRoutes);
 app.use('/api/presensi', presensiRoutes);
 app.use('/api/rekap', rekapRoutes);
 
