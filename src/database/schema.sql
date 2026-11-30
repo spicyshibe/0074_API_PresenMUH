@@ -71,6 +71,29 @@ CREATE TRIGGER trg_jadwal_updated_at
   BEFORE UPDATE ON jadwal
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
+-- 3B. JADWAL_PERTEMUAN (Per-Meeting Schedule 1..N editable by assigned ASISTEN & ADMIN)
+CREATE TABLE IF NOT EXISTS jadwal_pertemuan (
+  id SERIAL PRIMARY KEY,
+  id_jadwal INT NOT NULL REFERENCES jadwal(id) ON DELETE CASCADE,
+  pertemuan_ke INT NOT NULL CHECK (pertemuan_ke BETWEEN 1 AND 16),
+  hari VARCHAR(20) NOT NULL,
+  tanggal_pertemuan DATE NULL,
+  jam_mulai TIME NOT NULL,
+  jam_selesai TIME NOT NULL,
+  ruangan VARCHAR(50) NOT NULL,
+  catatan_perubahan TEXT NULL,
+  dynamic_fields JSONB NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT chk_pertemuan_jam CHECK (jam_selesai > jam_mulai),
+  CONSTRAINT uq_jadwal_pertemuan_ke UNIQUE (id_jadwal, pertemuan_ke)
+);
+
+DROP TRIGGER IF EXISTS trg_jadwal_pertemuan_updated_at ON jadwal_pertemuan;
+CREATE TRIGGER trg_jadwal_pertemuan_updated_at
+  BEFORE UPDATE ON jadwal_pertemuan
+  FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
 -- 4. MATERI PERKULIAHAN 1..8 (CRUDS 3 by ASISTEN & ADMIN)
 CREATE TABLE IF NOT EXISTS materi (
   id SERIAL PRIMARY KEY,
