@@ -1,5 +1,6 @@
 const bcrypt = require('bcryptjs');
 const { pool } = require('../config/db');
+const { syncMeetingSlotsForJadwal } = require('../utils/scheduleMeetings');
 
 /**
  * Idempotent PostgreSQL / Supabase demo data seeder for PresenMUH
@@ -17,9 +18,9 @@ async function seed() {
 
     const demoUsers = [
       ['admin1', defaultHash, 'Admin Lab TI', 'ADMIN', 'ADM001', 'admin@presenmuh.ac.id', '081111111001', JSON.stringify({ Unit: 'Lab TI', Jabatan: 'Koordinator Lab' })],
-      ['asisten1', defaultHash, 'Rafie Rasydan', 'ASISTEN', '20220140166', 'rafie@presenmuh.ac.id', '081234567001', JSON.stringify({ Lab: 'Lab RPL', Angkatan: '2022' })],
+      ['asisten1', defaultHash, 'Rafie Rasydan', 'ASISTEN', '20220140166', 'rafie@presenmuh.ac.id', '081234567001', JSON.stringify({ Lab: 'Lab Basis Data', Angkatan: '2022' })],
       ['asisten2', defaultHash, 'Budi Santoso', 'ASISTEN', '20220140100', 'budi@presenmuh.ac.id', '081234567002', JSON.stringify({ Lab: 'Lab Jaringan', Angkatan: '2022' })],
-      ['asisten3', defaultHash, 'Siti Rahma', 'ASISTEN', '20220140112', 'siti@presenmuh.ac.id', '081234567003', JSON.stringify({ Lab: 'Lab Basis Data', Angkatan: '2022' })],
+      ['asisten3', defaultHash, 'Siti Rahma', 'ASISTEN', '20220140112', 'siti@presenmuh.ac.id', '081234567003', JSON.stringify({ Lab: 'Lab RPL', Angkatan: '2022' })],
     ];
 
     for (const u of demoUsers) {
@@ -42,75 +43,84 @@ async function seed() {
         `INSERT INTO jadwal
          (id_asisten, matakuliah, kelas, hari, jam_mulai, jam_selesai, ruangan, target_pertemuan, tarif_per_pertemuan, dynamic_fields)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
-         RETURNING id`,
-        [asisten1.id, 'Pengembangan Aplikasi Mobile', 'TI-A', 'Senin', '08:00:00', '10:00:00', 'Lab Komputer 1', 8, 50000, JSON.stringify({ Kurikulum: '2026', Semester: 'Ganjil' })]
+         RETURNING *`,
+        [asisten1.id, 'Implementasi Basis Data', 'TI-A', 'Senin', '08:50:00', '10:30:00', 'Lab Komputer 1', 8, 50000, JSON.stringify({ Kurikulum: '2026', Semester: 'Ganjil' })]
       );
       const { rows: [j2] } = await client.query(
         `INSERT INTO jadwal
          (id_asisten, matakuliah, kelas, hari, jam_mulai, jam_selesai, ruangan, target_pertemuan, tarif_per_pertemuan, dynamic_fields)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
-         RETURNING id`,
-        [asisten2.id, 'Pemrograman Web Lanjut', 'TI-B', 'Rabu', '13:00:00', '15:00:00', 'Lab Komputer 2', 8, 50000, JSON.stringify({ Stack: 'Express.js' })]
+         RETURNING *`,
+        [asisten2.id, 'Teknologi Server', 'TI-B', 'Rabu', '13:00:00', '15:00:00', 'Lab Komputer 2', 8, 50000, JSON.stringify({ Engine: 'Linux & Nginx' })]
       );
       const { rows: [j3] } = await client.query(
         `INSERT INTO jadwal
          (id_asisten, matakuliah, kelas, hari, jam_mulai, jam_selesai, ruangan, target_pertemuan, tarif_per_pertemuan, dynamic_fields)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
-         RETURNING id`,
-        [asisten3.id, 'Basis Data Terdistribusi', 'TI-C', 'Jumat', '09:00:00', '11:00:00', 'Lab Komputer 3', 8, 55000, JSON.stringify({ Engine: 'PostgreSQL' })]
+         RETURNING *`,
+        [asisten3.id, 'Pengembangan Aplikasi Mobile', 'TI-C', 'Jumat', '09:00:00', '11:00:00', 'Lab Komputer 3', 8, 55000, JSON.stringify({ Stack: 'Jetpack Compose' })]
+      );
+
+      // Initialize per-meeting schedule slots 1..8 and demonstrate rescheduling Pertemuan 3 (08:50 -> 10:00)
+      await syncMeetingSlotsForJadwal(client, j1);
+      await syncMeetingSlotsForJadwal(client, j2);
+      await syncMeetingSlotsForJadwal(client, j3);
+
+      await client.query(
+        `UPDATE jadwal_pertemuan
+         SET jam_mulai = '10:00:00',
+             jam_selesai = '11:40:00',
+             catatan_perubahan = 'Dosen terjebak macet, jadwal diundur dari 08:50 ke 10:00 WIB.',
+             dynamic_fields = $1::jsonb
+         WHERE id_jadwal = $2 AND pertemuan_ke = 3`,
+        [JSON.stringify({ Alasan: 'Dosen terjebak macet' }), j1.id]
       );
 
       // Seed Materi for Jadwal 1, 2, 3
       const { rows: [j1m1] } = await client.query(
         `INSERT INTO materi (id_jadwal, pertemuan_ke, judul_materi, deskripsi, dynamic_fields)
-         VALUES ($1, 1, 'Pengenalan Kotlin & Jetpack Compose', 'Dasar UI deklaratif, Row, Column, dan Box.', $2::jsonb)
+         VALUES ($1, 1, 'Normalisasi & DDL PostgreSQL', 'Merancang skema relasional 3NF dan constraint.', $2::jsonb)
          RETURNING id`,
         [j1.id, JSON.stringify({ Modul: 'Pertemuan 1' })]
       );
       const { rows: [j1m2] } = await client.query(
         `INSERT INTO materi (id_jadwal, pertemuan_ke, judul_materi, deskripsi, dynamic_fields)
-         VALUES ($1, 2, 'State Management & MVVM ViewModel', 'StateFlow, UiState, dan ViewModel Factory.', $2::jsonb)
+         VALUES ($1, 2, 'Join, Indexing & Query Plan', 'Optimasi query multi-tabel dengan EXPLAIN ANALYZE.', $2::jsonb)
          RETURNING id`,
         [j1.id, JSON.stringify({ Modul: 'Pertemuan 2' })]
       );
       await client.query(
         `INSERT INTO materi (id_jadwal, pertemuan_ke, judul_materi, deskripsi, dynamic_fields)
-         VALUES ($1, 3, 'Retrofit2 REST API Integration', 'Integrasi REST API JSON dan interceptor JWT.', $2::jsonb)`,
+         VALUES ($1, 3, 'Stored Procedure, Trigger & Transaksi ACID', 'Implementasi PL/pgSQL trigger dan rollback.', $2::jsonb)`,
         [j1.id, JSON.stringify({ Modul: 'Pertemuan 3' })]
       );
 
       const { rows: [j2m1] } = await client.query(
         `INSERT INTO materi (id_jadwal, pertemuan_ke, judul_materi, deskripsi, dynamic_fields)
-         VALUES ($1, 1, 'Arsitektur REST API dengan Express', 'Routing, middleware, dan validasi request.', $2::jsonb)
+         VALUES ($1, 1, 'Reverse Proxy Nginx & Process Manager', 'Konfigurasi server produksi Node.js.', $2::jsonb)
          RETURNING id`,
         [j2.id, JSON.stringify({ Modul: 'Pertemuan 1' })]
       );
       await client.query(
         `INSERT INTO materi (id_jadwal, pertemuan_ke, judul_materi, deskripsi, dynamic_fields)
-         VALUES ($1, 1, 'Relasi Tabel & Transaksi ACID PostgreSQL', 'Foreign key, join, dan transaksi atomic.', $2::jsonb)`,
+         VALUES ($1, 1, 'Jetpack Compose & Navigation', 'Dasar UI deklaratif Material 3.', $2::jsonb)`,
         [j3.id, JSON.stringify({ Modul: 'Pertemuan 1' })]
       );
 
-      // Seed office-style TA attendance sessions (Presensi Asisten)
+      // Seed assistant attendance sessions
       const { rows: [p1] } = await client.query(
         `INSERT INTO presensi
          (id_jadwal, id_asisten, pertemuan_ke, tanggal, jam_masuk, jam_keluar, status_kehadiran, catatan_kegiatan, dynamic_fields)
-         VALUES ($1, $2, 1, '2026-11-16', '07:58:00', '10:02:00', 'HADIR', 'Menjelaskan dasar Jetpack Compose dan praktik layout.', $3::jsonb)
+         VALUES ($1, $2, 1, '2026-11-16', '08:48:00', '10:32:00', 'HADIR', 'Membimbing praktik DDL PostgreSQL dan relasi FK.', $3::jsonb)
          RETURNING id`,
         [j1.id, asisten1.id, JSON.stringify({ Metode: 'Luring', Ruangan: 'Lab Komputer 1' })]
       );
       const { rows: [p2] } = await client.query(
         `INSERT INTO presensi
          (id_jadwal, id_asisten, pertemuan_ke, tanggal, jam_masuk, jam_keluar, status_kehadiran, catatan_kegiatan, dynamic_fields)
-         VALUES ($1, $2, 2, '2026-11-23', '08:01:00', '10:05:00', 'HADIR', 'Membimbing implementasi MVVM dan StateFlow.', $3::jsonb)
+         VALUES ($1, $2, 2, '2026-11-23', '08:50:00', '10:35:00', 'HADIR', 'Praktik optimasi index dan multi-join.', $3::jsonb)
          RETURNING id`,
         [j1.id, asisten1.id, JSON.stringify({ Metode: 'Luring', Ruangan: 'Lab Komputer 1' })]
-      );
-      await client.query(
-        `INSERT INTO presensi
-         (id_jadwal, id_asisten, pertemuan_ke, tanggal, jam_masuk, jam_keluar, status_kehadiran, catatan_kegiatan, dynamic_fields)
-         VALUES ($1, $2, 3, '2026-11-30', '08:00:00', NULL, 'IZIN', 'Izin kegiatan akademik, materi diberikan secara daring.', $3::jsonb)`,
-        [j1.id, asisten1.id, JSON.stringify({ Metode: 'Asinkron', Keterangan: 'Surat izin terlampir' })]
       );
 
       await client.query(
@@ -121,7 +131,7 @@ async function seed() {
       const { rows: [p3] } = await client.query(
         `INSERT INTO presensi
          (id_jadwal, id_asisten, pertemuan_ke, tanggal, jam_masuk, jam_keluar, status_kehadiran, catatan_kegiatan, dynamic_fields)
-         VALUES ($1, $2, 1, '2026-11-18', '12:55:00', '15:00:00', 'HADIR', 'Pengenalan Express.js routing dan controller.', $3::jsonb)
+         VALUES ($1, $2, 1, '2026-11-18', '12:55:00', '15:00:00', 'HADIR', 'Setup Nginx reverse proxy server praktikum.', $3::jsonb)
          RETURNING id`,
         [j2.id, asisten2.id, JSON.stringify({ Metode: 'Luring', Ruangan: 'Lab Komputer 2' })]
       );
@@ -130,7 +140,6 @@ async function seed() {
         [p3.id, j2m1.id]
       );
 
-      // Rekap Gaji 8 pertemuan: j1 has 2 HADIR + 1 IZIN -> 2 paid meetings (Rp 100,000)
       await client.query(
         `INSERT INTO rekap_gaji
          (id_asisten, id_jadwal, jumlah_hadir, tarif_per_pertemuan, bonus, potongan, total_gaji, periode, status_pembayaran, catatan, dynamic_fields)
