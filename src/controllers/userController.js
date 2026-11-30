@@ -14,7 +14,7 @@ const SAFE_USER_COLS =
   'id, username, nama, role, nomor_induk, email, no_hp, dynamic_fields, created_at, updated_at';
 
 /**
- * GET /api/users?role=SISWA|ASISTEN&q=... (FR-12, FR-15, FR-24)
+ * GET /api/users?role=ASISTEN|ADMIN&q=...
  */
 async function listUsers(req, res, next) {
   try {
@@ -96,9 +96,9 @@ async function createUser(req, res, next) {
       throw new AppError(400, 'VALIDATION_ERROR', 'Password harus antara 6 hingga 200 karakter.');
     }
     const nama = requireNonEmpty(req.body.nama, 'nama');
-    const role = String(req.body.role || 'SISWA').trim().toUpperCase();
+    const role = String(req.body.role || 'ASISTEN').trim().toUpperCase();
     if (!VALID_ROLES.includes(role)) {
-      throw new AppError(400, 'VALIDATION_ERROR', 'Role harus ADMIN, ASISTEN, atau SISWA.');
+      throw new AppError(400, 'VALIDATION_ERROR', 'Role harus ADMIN atau ASISTEN.');
     }
     const nomorInduk = requireNonEmpty(req.body.nomor_induk, 'nomor_induk');
     const email = validateEmail(req.body.email);

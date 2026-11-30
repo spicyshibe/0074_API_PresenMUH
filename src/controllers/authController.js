@@ -59,9 +59,9 @@ async function register(req, res, next) {
     const nomorInduk = requireNonEmpty(req.body.nomor_induk, 'nomor_induk');
     const email = validateEmail(req.body.email);
     const noHp = requireNonEmpty(req.body.no_hp, 'no_hp');
-    const role = String(req.body.role || 'SISWA').trim().toUpperCase();
+    const role = String(req.body.role || 'ASISTEN').trim().toUpperCase();
     if (!VALID_ROLES.includes(role)) {
-      throw new AppError(400, 'VALIDATION_ERROR', 'Role harus ADMIN, ASISTEN, atau SISWA.');
+      throw new AppError(400, 'VALIDATION_ERROR', 'Role harus ADMIN atau ASISTEN.');
     }
     const dynamicFields = parseDynamicFields(req.body.dynamic_fields);
     const passwordHash = await bcrypt.hash(password, 10);
