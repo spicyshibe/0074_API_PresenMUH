@@ -33,7 +33,7 @@ const PRESENSI_JOIN_SELECT = `
     OR (p.id_pertemuan IS NULL AND jp.id_jadwal = p.id_jadwal AND jp.pertemuan_ke = p.pertemuan_ke)
 `;
 
-function resolveAttendanceFields(body, existing) {
+function resolveAttendanceFields(body, existing, minJamMulai = null) {
   const rawStatus = body.status_kehadiran !== undefined ? body.status_kehadiran : existing?.status_kehadiran;
   const statusKehadiran = String(rawStatus || 'HADIR').trim().toUpperCase();
   if (!VALID_ATTENDANCE_STATUS.includes(statusKehadiran)) {
@@ -52,6 +52,17 @@ function resolveAttendanceFields(body, existing) {
 
   if (statusKehadiran === 'HADIR' && !jamMasuk) {
     throw new AppError(400, 'VALIDATION_ERROR', 'jam_masuk wajib diisi untuk status HADIR.');
+  }
+
+  if (jamMasuk && minJamMulai) {
+    const normalizedMinMulai = normalizeTime(minJamMulai, 'jam_mulai');
+    if (jamMasuk < normalizedMinMulai) {
+      throw new AppError(
+        400,
+        'INVALID_TIME_RANGE',
+        `Jam masuk tidak boleh kurang dari jam mulai sesi (${normalizedMinMulai.slice(0, 5)} WIB).`
+      );
+    }
   }
 
   const rawKeluar = body.jam_keluar !== undefined ? body.jam_keluar : existing?.jam_keluar;
@@ -179,17 +190,16 @@ async function createPresensi(req, res, next) {
       throw new AppError(400, 'VALIDATION_ERROR', 'pertemuan_ke maksimal 16.');
     }
 
-    const parsed = resolveAttendanceFields(req.body, null);
-
     const savedId = await withTransaction(async (client) => {
       const jadwal = await assertScheduleAccess(client, jadwalId, req.user);
       const { rows: [jp] } = await client.query(
-        'SELECT id, tanggal_pertemuan FROM jadwal_pertemuan WHERE id_jadwal = $1 AND pertemuan_ke = $2',
+        'SELECT id, tanggal_pertemuan, jam_mulai FROM jadwal_pertemuan WHERE id_jadwal = $1 AND pertemuan_ke = $2',
         [jadwalId, pertemuanKe]
       );
       if (!jp) {
         throw new AppError(404, 'PERTEMUAN_NOT_FOUND', `Sesi Pertemuan ${pertemuanKe} belum terdaftar pada Atur Pertemuan.`);
       }
+      const parsed = resolveAttendanceFields(req.body, null, jp.jam_mulai || jadwal.jam_mulai);
 
       const { rows: [session] } = await client.query(
         `INSERT INTO presensi
@@ -246,17 +256,18 @@ async function updatePresensi(req, res, next) {
       if (!existing) {
         throw new AppError(404, 'PRESENSI_NOT_FOUND', 'Catatan presensi asisten tidak ditemukan.');
       }
-      await assertScheduleAccess(client, existing.id_jadwal, req.user);
+      const jadwal = await assertScheduleAccess(client, existing.id_jadwal, req.user);
 
       const { rows: [jp] } = await client.query(
-        `SELECT id, tanggal_pertemuan
+        `SELECT id, tanggal_pertemuan, jam_mulai
          FROM jadwal_pertemuan
          WHERE id = $1 OR (id_jadwal = $2 AND pertemuan_ke = $3)
          LIMIT 1`,
         [existing.id_pertemuan, existing.id_jadwal, existing.pertemuan_ke]
       );
       const syncedTanggal = jp ? jp.tanggal_pertemuan : existing.tanggal;
-      const parsed = resolveAttendanceFields(req.body, existing);
+      const minJamMulai = jp ? jp.jam_mulai : jadwal.jam_mulai;
+      const parsed = resolveAttendanceFields(req.body, existing, minJamMulai);
 
       await client.query(
         `UPDATE presensi
