@@ -1,60 +1,51 @@
-# PresenMUH REST API (`PresenMUH_API`)
+# PresenMUH REST API v3.0 (`PresenMUH_API`)
 
-Backend REST API berbasis **Node.js + Express.js + PostgreSQL (Supabase)** yang siap di-deploy ke **Vercel Serverless** untuk sistem **PresenMUH (Presensi & Penggajian Asisten Dosen)** — konsep absensi kehadiran asisten dosen (tanpa data mahasiswa).
+Backend REST API berbasis **Node.js + Express.js + PostgreSQL (Supabase)** yang siap di-deploy ke **Vercel Serverless** untuk sistem **PresenMUH v3.0** (Presensi & Penggajian Instruktur / Asisten Dosen) selaras SRS v3.0 dan prototype Figma.
 
 ## Prasyarat Lingkungan
-- **Node.js** v18+ LTS
-- **Supabase PostgreSQL** (atau PostgreSQL 15+ lokal)
-- **Vercel CLI / Git Integration** untuk deployment
+- **Node.js** v20+ LTS
+- **Supabase PostgreSQL** (8 tabel terhubung) & **Supabase Storage** (foto profil)
+- **Vercel Git Integration / CLI** untuk deployment
 
-## Peran & Alur Fitur Utama
-1. **`ASISTEN` (Asisten Dosen):**
-   - Registrasi, login, refresh token otomatis, & logout.
-   - Melihat **Jadwal Asistensi** mata kuliah yang telah di-*assign* oleh `ADMIN` (Asisten tidak dapat menambah/mengedit/menghapus mata kuliah atau tarif gaji sendiri).
-   - Mengelola **Atur Pertemuan & Materi (1–16)** (`GET/POST/PUT/DELETE /api/jadwal/:jadwalId/pertemuan`) pada mata kuliah miliknya (ubah hari, tanggal, jam, ruang, serta judul & deskripsi materi pertemuan 1–16).
-   - Memperbarui **Presensi Kehadiran Asisten** (`/api/presensi`) yang terbentuk otomatis sesuai sesi/pertemuan (`BELUM_ABSEN`/`HADIR`/`IZIN`/`SAKIT`, jam masuk/keluar, deskripsi, dengan tanggal otomatis mengikuti sesi pertemuan).
-   - Melihat rekap kehadiran & estimasi gaji 8 pertemuan miliknya sendiri (read-only) + ekspor PDF/CSV.
+## Peran & Alur Fitur Utama v3.0
+1. **`ASDOS_INSTRUKTUR` (`status`: `INSTRUKTUR` | `ASISTEN`):**
+   - Login menggunakan kredensial yang dibuat oleh Admin (tanpa self-register publik), JWT Access Token (15m) + Refresh Token Rotation (7d), & Log Out.
+   - **Dashboard Asdos/Instruktur (`GET /api/dashboard/asdos`)**: tabel Jadwal Asistensi pribadi & **Kartu Pengingat 2-Kondisi** (`is_profile_completed = FALSE` -> Profile; jadwal H-1 jam WIB -> Attendance).
+   - **Profil (`GET/PUT /api/profile`)**: melihat dan mengubah Nama, Password, Telegram ID (`@username` display-only), serta mengunggah Foto Profil ke Supabase Storage.
+   - **Manage Presensi (`/api/presensi`)**: CRUDS catatan presensi pribadi (Tanggal, MK/Jadwal, Materi, Jam masuk, Jam keluar) dengan validasi `jam_masuk >= jadwal.jam_masuk` & `jam_keluar > jam_masuk`.
 2. **`ADMIN` (Pengelola Laboratorium):**
-   - **CRUDS Akun Asisten** (`/api/users`) — tambah user baru asisten, ubah profil, hapus, & cari.
-   - **CRUDS Mata Kuliah & Penugasan Jadwal Asistensi** (`/api/jadwal`) — menetapkan mata kuliah, asisten pengampu, target pertemuan, serta tarif gaji per pertemuan.
-   - **CRUDS Rekap & Slip Gaji 8 Pertemuan** (`/api/rekap/gaji`) — sistem menghitung otomatis `MIN(COUNT(HADIR), 8) * tarif + bonus - potongan`, manajemen periode & status bayar (`BELUM_DIBAYAR`/`SUDAH_DIBAYAR`).
+   - **Dashboard Admin & Tarif Gaji (`/api/dashboard/admin`, `/api/tarif-gaji`)**: ringkasan total kehadiran pengajar & penetapan nominal gaji global per status (`INSTRUKTUR` & `ASISTEN`).
+   - **Manage Pengguna + CSV (`/api/users`, `/api/users/import-csv`)**: CRUDS pengguna, generasi kredensial default (tampil sekali saat pembuatan), detail Telegram ID, & impor batch CSV transaksi ACID.
+   - **Manage Matakuliah + CSV (`/api/matakuliah`, `/api/matakuliah/import-csv`)**: CRUDS matakuliah (Nama, Semester/SMT, Tahun Ajaran, SKS) & impor batch CSV.
+   - **Manage Jadwal + CSV (`/api/jadwal`, `/api/jadwal/import-csv`)**: CRUDS jadwal (Hari, MK, Jam Masuk & Jam Keluar, Ruangan, Kelas opsional, penugasan N:M `jadwal_pengampu` Instruktur & Asisten) & impor batch CSV.
+   - **Pantau Presensi & Cetak Rekap Gaji Rentang Bulan (`/api/presensi`, `/api/rekap/gaji`)**: pantau semua log presensi, filter rentang `bulanAwal`–`bulanAkhir` (`Total Kehadiran * Tarif Status`, tanpa cap 8 pertemuan), simpan arsip cetak (`rekap_gaji`), & hapus/cari arsip.
 
-## Setup & Reset Database Supabase
-1. Instal dependensi & pastikan `.env` mengarah ke **Connection Pooler URI Supabase** (`DB_SSL=true`):
-   ```bash
-   cd PresenMUH_API
-   npm install
-   cp -n .env.example .env
-   ```
-2. Jika sebelumnya pernah memakai skema lama (dengan tabel siswa/enrollment), jalankan reset skema + seed ulang:
-   ```bash
-   npm run db:reset
-   npm run seed
-   ```
-   *(Untuk inisialisasi database kosong tanpa drop tabel, gunakan `npm run db:init` lalu `npm run seed`.)*
-3. Jalankan server lokal untuk pengujian:
-   ```bash
-   npm run dev
-   ```
-   Cek kesehatan API: `GET http://localhost:3000/api/health`
+## Setup, Migrasi 8 Tabel, & Seed Database
+```bash
+cd PresenMUH_API
+npm install
+cp -n .env.example .env
+npm run db:reset
+npm run seed
+```
+Jalankan unit/smoke test (hermetic tanpa DB aktif):
+```bash
+npm test
+```
 
 ## Akun Demo (Hasil `npm run seed`, Password: `password123`)
-| Role | Username | NIM / ID | Keterangan |
+| Role | Status | Username | Keterangan |
 | :--- | :--- | :--- | :--- |
-| `ADMIN` | `admin1` | `ADM001` | Kelola Akun Asisten, Rekap Kehadiran & CRUDS Gaji 8 Pertemuan |
-| `ASISTEN` | `asisten1` | `20220140166` | Mengampu Implementasi Basis Data TI-A (16 pertemuan + materi, 2 sesi HADIR) |
-| `ASISTEN` | `asisten2` | `20220140100` | Mengampu Jadwal TI-B (1 sesi HADIR) |
-| `ASISTEN` | `asisten3` | `20220140112` | Mengampu Jadwal TI-C (0 sesi) |
+| `ADMIN` | — | `admin1` | Admin Dashboard, Tarif Gaji, Pengguna, Matakuliah, Jadwal, & Cetak Gaji |
+| `ASDOS_INSTRUKTUR` | `INSTRUKTUR` | `instruktur1` | Dosen Instruktur A (`@instruktur_ti`) |
+| `ASDOS_INSTRUKTUR` | `ASISTEN` | `asisten1` | Rafie Rasydan (`@rafie_asdos`, 10 presensi di `Implementasi Basis Data`) |
+| `ASDOS_INSTRUKTUR` | `ASISTEN` | `asisten2` | Budi Santoso (`@budi_asdos`) |
+| `ASDOS_INSTRUKTUR` | `ASISTEN` | `asistenbaru` | Akun baru (`is_profile_completed = FALSE`) untuk uji Kartu Pengingat ke Profil |
 
-## Deploy / Redeploy ke Vercel
-1. Commit dan push perubahan `PresenMUH_API` ke GitHub (`git push origin main`).
-2. Di **Vercel Project Settings → Environment Variables**, pastikan seluruh variabel terisi (`NODE_ENV=production`, `DATABASE_URL`, `DB_SSL=require`, `DB_POOL_MAX=5`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `JWT_ACCESS_EXPIRES_IN=15m`, `JWT_REFRESH_DAYS=7`).
-3. Vercel otomatis merutekan semua endpoint ke `api/index.js` lewat `vercel.json`.
-
-## Ringkasan Endpoint API
-- **Health:** `GET /api/health`
-- **Auth (`ADMIN` & `ASISTEN`):** `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/refresh-token`, `POST /api/auth/logout`, `GET /api/auth/me`
-- **CRUDS User Asisten (`ADMIN`):** `GET/POST /api/users`, `GET/PUT/DELETE /api/users/:id`
-- **CRUDS Jadwal Asistensi & Atur Pertemuan + Materi (1–16):** `GET /api/jadwal`, `POST/PUT/DELETE /api/jadwal(/:id)` *(Admin)*, `GET/POST/PUT/DELETE /api/jadwal/:jadwalId/pertemuan(/:pertemuanId)` *(Asisten & Admin)*
-- **Presensi Asisten Otomatis (`ASISTEN` & `ADMIN`):** `GET/POST /api/presensi`, `GET/PUT/DELETE /api/presensi/:id` *(reset ke `BELUM_ABSEN`)*
-- **Rekap & CRUDS Gaji 8 Pertemuan:** `GET /api/rekap/kehadiran`, `GET/POST /api/rekap/gaji`, `GET/PUT/DELETE /api/rekap/gaji/:id`, `PUT /api/rekap/gaji/:id/status`
+## Variabel Environment Vercel / Produksi
+Tambahkan pada Vercel Project Settings & `.env`:
+- `NODE_ENV=production`
+- `DATABASE_URL`, `DB_SSL=require`, `DB_POOL_MAX=5`
+- `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `JWT_ACCESS_EXPIRES_IN=15m`, `JWT_REFRESH_DAYS=7`
+- `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET=profile-photos`
+- `DEFAULT_USER_PASSWORD=Presenmuh@2026`

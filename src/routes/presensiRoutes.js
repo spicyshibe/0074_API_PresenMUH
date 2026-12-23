@@ -5,7 +5,7 @@ const presensiController = require('../controllers/presensiController');
 
 const router = express.Router();
 
-router.use(authMiddleware, requireRoles('ADMIN', 'ASISTEN'));
+router.use(authMiddleware, requireRoles('ADMIN', 'ASDOS_INSTRUKTUR'));
 
 router.get('/', presensiController.listPresensi);
 router.get('/:id', presensiController.getPresensiById);

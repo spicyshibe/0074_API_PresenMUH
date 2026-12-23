@@ -1,88 +1,34 @@
 const { pool } = require('../config/db');
 const {
   AppError,
-  VALID_ATTENDANCE_STATUS,
+  parseDynamicFields,
+  requireNonEmpty,
   validatePositiveInt,
   normalizeTime,
+  validateDateString,
   parsePagination,
 } = require('../utils/validation');
-const { withTransaction, assertScheduleAccess } = require('../utils/dbHelpers');
-const { recomputePayrollForSchedule } = require('../utils/payroll');
-const { syncMeetingAndPresensiSlots } = require('../utils/scheduleMeetings');
+const { assertScheduleMemberAccess } = require('../utils/dbHelpers');
 
-const PRESENSI_JOIN_SELECT = `
-  SELECT p.id, p.id_jadwal, p.id_asisten, p.id_pertemuan, p.pertemuan_ke,
-         COALESCE(jp.tanggal_pertemuan, p.tanggal) AS tanggal,
-         p.jam_masuk, p.jam_keluar, p.status_kehadiran, p.catatan_kegiatan,
-         p.created_at, p.updated_at,
-         j.matakuliah, j.kelas,
-         COALESCE(jp.ruangan, j.ruangan) AS ruangan,
-         jp.hari AS hari_pertemuan,
-         jp.jam_mulai AS jadwal_jam_mulai,
-         jp.jam_selesai AS jadwal_jam_selesai,
-         COALESCE(jp.judul_materi, '') AS judul_materi,
-         jp.deskripsi_materi,
-         jp.catatan_perubahan,
-         u.nama AS nama_asisten,
-         u.nomor_induk AS nim_asisten
+const PRESENSI_SELECT = `
+  SELECT p.id, p.id_jadwal, p.id_user, p.tanggal, p.materi, p.jam_masuk, p.jam_keluar,
+         p.dynamic_fields, p.created_at, p.updated_at,
+         m.nama_matakuliah AS matakuliah,
+         m.semester,
+         m.tahun_ajaran,
+         j.hari AS hari_jadwal,
+         j.jam_masuk AS jadwal_jam_masuk,
+         j.jam_keluar AS jadwal_jam_keluar,
+         j.kelas,
+         j.ruangan,
+         u.nama,
+         u.username,
+         u.status
   FROM presensi p
   JOIN jadwal j ON j.id = p.id_jadwal
-  JOIN users u ON u.id = p.id_asisten
-  LEFT JOIN jadwal_pertemuan jp
-    ON jp.id = p.id_pertemuan
-    OR (p.id_pertemuan IS NULL AND jp.id_jadwal = p.id_jadwal AND jp.pertemuan_ke = p.pertemuan_ke)
+  JOIN matakuliah m ON m.id = j.id_matakuliah
+  JOIN users u ON u.id = p.id_user
 `;
-
-function resolveAttendanceFields(body, existing, minJamMulai = null) {
-  const rawStatus = body.status_kehadiran !== undefined ? body.status_kehadiran : existing?.status_kehadiran;
-  const statusKehadiran = String(rawStatus || 'HADIR').trim().toUpperCase();
-  if (!VALID_ATTENDANCE_STATUS.includes(statusKehadiran)) {
-    throw new AppError(400, 'VALIDATION_ERROR', 'status_kehadiran harus BELUM_ABSEN, HADIR, IZIN, atau SAKIT.');
-  }
-
-  if (statusKehadiran === 'BELUM_ABSEN') {
-    return { statusKehadiran, jamMasuk: null, jamKeluar: null, catatan: null };
-  }
-
-  const rawMasuk = body.jam_masuk !== undefined ? body.jam_masuk : existing?.jam_masuk;
-  const jamMasuk =
-    rawMasuk !== undefined && rawMasuk !== null && String(rawMasuk).trim() !== ''
-      ? normalizeTime(rawMasuk, 'jam_masuk')
-      : null;
-
-  if (statusKehadiran === 'HADIR' && !jamMasuk) {
-    throw new AppError(400, 'VALIDATION_ERROR', 'jam_masuk wajib diisi untuk status HADIR.');
-  }
-
-  if (jamMasuk && minJamMulai) {
-    const normalizedMinMulai = normalizeTime(minJamMulai, 'jam_mulai');
-    if (jamMasuk < normalizedMinMulai) {
-      throw new AppError(
-        400,
-        'INVALID_TIME_RANGE',
-        `Jam masuk tidak boleh kurang dari jam mulai sesi (${normalizedMinMulai.slice(0, 5)} WIB).`
-      );
-    }
-  }
-
-  const rawKeluar = body.jam_keluar !== undefined ? body.jam_keluar : existing?.jam_keluar;
-  const jamKeluar =
-    rawKeluar !== undefined && rawKeluar !== null && String(rawKeluar).trim() !== ''
-      ? normalizeTime(rawKeluar, 'jam_keluar')
-      : null;
-
-  if (jamMasuk && jamKeluar && jamKeluar <= jamMasuk) {
-    throw new AppError(400, 'INVALID_TIME_RANGE', 'Jam keluar harus lebih besar dari jam masuk.');
-  }
-
-  const rawCatatan = body.catatan_kegiatan !== undefined ? body.catatan_kegiatan : existing?.catatan_kegiatan;
-  const catatan =
-    rawCatatan !== undefined && rawCatatan !== null && String(rawCatatan).trim() !== ''
-      ? String(rawCatatan).trim()
-      : null;
-
-  return { statusKehadiran, jamMasuk, jamKeluar, catatan };
-}
 
 /**
  * GET /api/presensi?jadwalId=...&q=...
@@ -92,18 +38,16 @@ async function listPresensi(req, res, next) {
     const { limit, offset, page } = parsePagination(req.query);
     const conditions = [];
     const params = [];
-    let hasJadwalFilter = false;
+
+    if (req.user.role !== 'ADMIN') {
+      params.push(req.user.id);
+      conditions.push(`p.id_user = $${params.length}`);
+    }
 
     if (req.query.jadwalId) {
       const jadwalId = validatePositiveInt(req.query.jadwalId, 'jadwalId');
-      const jadwal = await assertScheduleAccess(pool, jadwalId, req.user);
-      await syncMeetingAndPresensiSlots(pool, jadwal);
       params.push(jadwalId);
       conditions.push(`p.id_jadwal = $${params.length}`);
-      hasJadwalFilter = true;
-    } else if (req.user.role === 'ASISTEN') {
-      params.push(req.user.id);
-      conditions.push(`j.id_asisten = $${params.length}`);
     }
 
     if (req.query.q && String(req.query.q).trim() !== '') {
@@ -111,14 +55,7 @@ async function listPresensi(req, res, next) {
       params.push(q);
       const idx = params.length;
       conditions.push(
-        `(p.pertemuan_ke::text ILIKE $${idx}
-          OR COALESCE(jp.tanggal_pertemuan, p.tanggal)::text ILIKE $${idx}
-          OR p.status_kehadiran ILIKE $${idx}
-          OR p.catatan_kegiatan ILIKE $${idx}
-          OR jp.judul_materi ILIKE $${idx}
-          OR j.matakuliah ILIKE $${idx}
-          OR j.kelas ILIKE $${idx}
-          OR u.nama ILIKE $${idx})`
+        `(p.tanggal::text ILIKE $${idx} OR p.materi ILIKE $${idx} OR m.nama_matakuliah ILIKE $${idx} OR u.nama ILIKE $${idx} OR COALESCE(j.kelas, '') ILIKE $${idx})`
       );
     }
 
@@ -127,23 +64,17 @@ async function listPresensi(req, res, next) {
       `SELECT COUNT(*)::int AS total
        FROM presensi p
        JOIN jadwal j ON j.id = p.id_jadwal
-       JOIN users u ON u.id = p.id_asisten
-       LEFT JOIN jadwal_pertemuan jp
-         ON jp.id = p.id_pertemuan
-         OR (p.id_pertemuan IS NULL AND jp.id_jadwal = p.id_jadwal AND jp.pertemuan_ke = p.pertemuan_ke)
+       JOIN matakuliah m ON m.id = j.id_matakuliah
+       JOIN users u ON u.id = p.id_user
        ${whereClause}`,
       params
     );
 
-    const orderBy = hasJadwalFilter
-      ? 'ORDER BY p.pertemuan_ke ASC'
-      : 'ORDER BY p.id_jadwal ASC, p.pertemuan_ke ASC';
-
     params.push(limit, offset);
     const { rows } = await pool.query(
-      `${PRESENSI_JOIN_SELECT}
+      `${PRESENSI_SELECT}
        ${whereClause}
-       ${orderBy}
+       ORDER BY p.tanggal DESC, p.jam_masuk DESC, p.id DESC
        LIMIT $${params.length - 1} OFFSET $${params.length}`,
       params
     );
@@ -159,82 +90,67 @@ async function listPresensi(req, res, next) {
 }
 
 /**
- * GET /api/presensi/:id
+ * GET /api/presensi/:id (FR-18)
  */
 async function getPresensiById(req, res, next) {
   try {
     const presensiId = validatePositiveInt(req.params.id, 'id');
-    const { rows: [session] } = await pool.query(
-      `${PRESENSI_JOIN_SELECT} WHERE p.id = $1`,
-      [presensiId]
-    );
-    if (!session) {
-      throw new AppError(404, 'PRESENSI_NOT_FOUND', 'Catatan presensi asisten tidak ditemukan.');
+    const { rows: [row] } = await pool.query(`${PRESENSI_SELECT} WHERE p.id = $1`, [presensiId]);
+    if (!row) {
+      throw new AppError(404, 'PRESENSI_NOT_FOUND', 'Catatan presensi tidak ditemukan.');
     }
-    await assertScheduleAccess(pool, session.id_jadwal, req.user);
-
-    res.json({ success: true, data: session });
+    if (req.user.role !== 'ADMIN' && row.id_user !== req.user.id) {
+      throw new AppError(403, 'FORBIDDEN', 'Anda tidak memiliki izin melihat presensi milik pengguna lain.');
+    }
+    res.json({ success: true, data: row });
   } catch (err) {
     next(err);
   }
 }
 
 /**
- * POST /api/presensi (Fallback upsert synchronized to jadwal_pertemuan)
+ * POST /api/presensi (FR-15, FR-17)
  */
 async function createPresensi(req, res, next) {
   try {
     const jadwalId = validatePositiveInt(req.body.id_jadwal, 'id_jadwal');
-    const pertemuanKe = validatePositiveInt(req.body.pertemuan_ke, 'pertemuan_ke');
-    if (pertemuanKe > 16) {
-      throw new AppError(400, 'VALIDATION_ERROR', 'pertemuan_ke maksimal 16.');
+    const jadwal = await assertScheduleMemberAccess(pool, jadwalId, req.user);
+
+    const targetUserId =
+      req.user.role === 'ADMIN' && req.body.id_user
+        ? validatePositiveInt(req.body.id_user, 'id_user')
+        : req.user.id;
+
+    const tanggal = validateDateString(req.body.tanggal, 'tanggal');
+    const materi = requireNonEmpty(req.body.materi, 'materi');
+    const jamMasuk = normalizeTime(req.body.jam_masuk, 'jam_masuk');
+    const jamKeluar = normalizeTime(req.body.jam_keluar, 'jam_keluar');
+
+    const scheduleMinMasuk = normalizeTime(jadwal.jam_masuk, 'jadwal.jam_masuk');
+    if (jamMasuk < scheduleMinMasuk) {
+      throw new AppError(
+        400,
+        'INVALID_TIME_RANGE',
+        `Jam masuk tidak boleh kurang dari jam jadwal kelas (${scheduleMinMasuk.slice(0, 5)} WIB).`
+      );
+    }
+    if (jamKeluar <= jamMasuk) {
+      throw new AppError(400, 'INVALID_TIME_RANGE', 'Jam keluar harus lebih besar dari Jam masuk.');
     }
 
-    const savedId = await withTransaction(async (client) => {
-      const jadwal = await assertScheduleAccess(client, jadwalId, req.user);
-      const { rows: [jp] } = await client.query(
-        'SELECT id, tanggal_pertemuan, jam_mulai FROM jadwal_pertemuan WHERE id_jadwal = $1 AND pertemuan_ke = $2',
-        [jadwalId, pertemuanKe]
-      );
-      if (!jp) {
-        throw new AppError(404, 'PERTEMUAN_NOT_FOUND', `Sesi Pertemuan ${pertemuanKe} belum terdaftar pada Atur Pertemuan.`);
-      }
-      const parsed = resolveAttendanceFields(req.body, null, jp.jam_mulai || jadwal.jam_mulai);
+    const dynamicFields = parseDynamicFields(req.body.dynamic_fields);
 
-      const { rows: [session] } = await client.query(
-        `INSERT INTO presensi
-           (id_jadwal, id_asisten, id_pertemuan, pertemuan_ke, tanggal, jam_masuk, jam_keluar, status_kehadiran, catatan_kegiatan)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-         ON CONFLICT (id_jadwal, pertemuan_ke) DO UPDATE
-         SET id_pertemuan = EXCLUDED.id_pertemuan,
-             id_asisten = EXCLUDED.id_asisten,
-             tanggal = EXCLUDED.tanggal,
-             jam_masuk = EXCLUDED.jam_masuk,
-             jam_keluar = EXCLUDED.jam_keluar,
-             status_kehadiran = EXCLUDED.status_kehadiran,
-             catatan_kegiatan = EXCLUDED.catatan_kegiatan
-         RETURNING id`,
-        [
-          jadwalId,
-          jadwal.id_asisten,
-          jp.id,
-          pertemuanKe,
-          jp.tanggal_pertemuan,
-          parsed.jamMasuk,
-          parsed.jamKeluar,
-          parsed.statusKehadiran,
-          parsed.catatan,
-        ]
-      );
+    const { rows: [inserted] } = await pool.query(
+      `INSERT INTO presensi (id_jadwal, id_user, tanggal, materi, jam_masuk, jam_keluar, dynamic_fields)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
+       RETURNING id`,
+      [jadwalId, targetUserId, tanggal, materi, jamMasuk, jamKeluar, dynamicFields ? JSON.stringify(dynamicFields) : null]
+    );
 
-      await recomputePayrollForSchedule(client, jadwalId);
-      return session.id;
-    });
-
-    const { rows: [enriched] } = await pool.query(`${PRESENSI_JOIN_SELECT} WHERE p.id = $1`, [savedId]);
+    const { rows: [enriched] } = await pool.query(`${PRESENSI_SELECT} WHERE p.id = $1`, [inserted.id]);
     res.status(201).json({
       success: true,
-      message: 'Presensi asisten berhasil disimpan dan rekap gaji diperbarui.',
+      message: 'Presensi berhasil disimpan.',
       data: enriched,
     });
   } catch (err) {
@@ -243,60 +159,53 @@ async function createPresensi(req, res, next) {
 }
 
 /**
- * PUT /api/presensi/:id
- * Updates only status_kehadiran, jam_masuk, jam_keluar, and catatan_kegiatan;
- * tanggal stays automatically synchronized with jadwal_pertemuan.tanggal_pertemuan.
+ * PUT /api/presensi/:id (FR-15, FR-17)
  */
 async function updatePresensi(req, res, next) {
   try {
     const presensiId = validatePositiveInt(req.params.id, 'id');
+    const { rows: [existing] } = await pool.query('SELECT * FROM presensi WHERE id = $1', [presensiId]);
+    if (!existing) {
+      throw new AppError(404, 'PRESENSI_NOT_FOUND', 'Catatan presensi tidak ditemukan.');
+    }
+    if (req.user.role !== 'ADMIN' && existing.id_user !== req.user.id) {
+      throw new AppError(403, 'FORBIDDEN', 'Anda tidak memiliki izin mengubah presensi milik pengguna lain.');
+    }
 
-    const updatedId = await withTransaction(async (client) => {
-      const { rows: [existing] } = await client.query('SELECT * FROM presensi WHERE id = $1', [presensiId]);
-      if (!existing) {
-        throw new AppError(404, 'PRESENSI_NOT_FOUND', 'Catatan presensi asisten tidak ditemukan.');
-      }
-      const jadwal = await assertScheduleAccess(client, existing.id_jadwal, req.user);
+    const jadwalId = req.body.id_jadwal !== undefined ? validatePositiveInt(req.body.id_jadwal, 'id_jadwal') : existing.id_jadwal;
+    const jadwal = await assertScheduleMemberAccess(pool, jadwalId, req.user);
 
-      const { rows: [jp] } = await client.query(
-        `SELECT id, tanggal_pertemuan, jam_mulai
-         FROM jadwal_pertemuan
-         WHERE id = $1 OR (id_jadwal = $2 AND pertemuan_ke = $3)
-         LIMIT 1`,
-        [existing.id_pertemuan, existing.id_jadwal, existing.pertemuan_ke]
+    const tanggal = req.body.tanggal !== undefined ? validateDateString(req.body.tanggal, 'tanggal') : existing.tanggal;
+    const materi = req.body.materi !== undefined ? requireNonEmpty(req.body.materi, 'materi') : existing.materi;
+    const jamMasuk = req.body.jam_masuk !== undefined ? normalizeTime(req.body.jam_masuk, 'jam_masuk') : existing.jam_masuk;
+    const jamKeluar = req.body.jam_keluar !== undefined ? normalizeTime(req.body.jam_keluar, 'jam_keluar') : existing.jam_keluar;
+
+    const scheduleMinMasuk = normalizeTime(jadwal.jam_masuk, 'jadwal.jam_masuk');
+    if (jamMasuk < scheduleMinMasuk) {
+      throw new AppError(
+        400,
+        'INVALID_TIME_RANGE',
+        `Jam masuk tidak boleh kurang dari jam jadwal kelas (${scheduleMinMasuk.slice(0, 5)} WIB).`
       );
-      const syncedTanggal = jp ? jp.tanggal_pertemuan : existing.tanggal;
-      const minJamMulai = jp ? jp.jam_mulai : jadwal.jam_mulai;
-      const parsed = resolveAttendanceFields(req.body, existing, minJamMulai);
+    }
+    if (jamKeluar <= jamMasuk) {
+      throw new AppError(400, 'INVALID_TIME_RANGE', 'Jam keluar harus lebih besar dari Jam masuk.');
+    }
 
-      await client.query(
-        `UPDATE presensi
-         SET id_pertemuan = $1,
-             tanggal = $2,
-             jam_masuk = $3,
-             jam_keluar = $4,
-             status_kehadiran = $5,
-             catatan_kegiatan = $6
-         WHERE id = $7`,
-        [
-          jp ? jp.id : existing.id_pertemuan,
-          syncedTanggal,
-          parsed.jamMasuk,
-          parsed.jamKeluar,
-          parsed.statusKehadiran,
-          parsed.catatan,
-          presensiId,
-        ]
-      );
+    const dynamicFields =
+      req.body.dynamic_fields !== undefined ? parseDynamicFields(req.body.dynamic_fields) : existing.dynamic_fields;
 
-      await recomputePayrollForSchedule(client, existing.id_jadwal);
-      return presensiId;
-    });
+    await pool.query(
+      `UPDATE presensi
+       SET id_jadwal = $1, tanggal = $2, materi = $3, jam_masuk = $4, jam_keluar = $5, dynamic_fields = $6::jsonb
+       WHERE id = $7`,
+      [jadwalId, tanggal, materi, jamMasuk, jamKeluar, dynamicFields ? JSON.stringify(dynamicFields) : null, presensiId]
+    );
 
-    const { rows: [enriched] } = await pool.query(`${PRESENSI_JOIN_SELECT} WHERE p.id = $1`, [updatedId]);
+    const { rows: [enriched] } = await pool.query(`${PRESENSI_SELECT} WHERE p.id = $1`, [presensiId]);
     res.json({
       success: true,
-      message: 'Presensi asisten berhasil diperbarui dan rekap gaji disinkronkan.',
+      message: 'Presensi berhasil diperbarui.',
       data: enriched,
     });
   } catch (err) {
@@ -305,35 +214,24 @@ async function updatePresensi(req, res, next) {
 }
 
 /**
- * DELETE /api/presensi/:id
- * Resets an auto-generated meeting attendance row back to BELUM_ABSEN and recalculates payroll.
+ * DELETE /api/presensi/:id (Activity Diagram 3C, FR-16)
  */
 async function deletePresensi(req, res, next) {
   try {
     const presensiId = validatePositiveInt(req.params.id, 'id');
+    const { rows: [existing] } = await pool.query('SELECT id, id_user FROM presensi WHERE id = $1', [presensiId]);
+    if (!existing) {
+      throw new AppError(404, 'PRESENSI_NOT_FOUND', 'Catatan presensi tidak ditemukan.');
+    }
+    if (req.user.role !== 'ADMIN' && existing.id_user !== req.user.id) {
+      throw new AppError(403, 'FORBIDDEN', 'Anda tidak memiliki izin menghapus presensi milik pengguna lain.');
+    }
 
-    await withTransaction(async (client) => {
-      const { rows: [existing] } = await client.query('SELECT id, id_jadwal FROM presensi WHERE id = $1', [presensiId]);
-      if (!existing) {
-        throw new AppError(404, 'PRESENSI_NOT_FOUND', 'Catatan presensi asisten tidak ditemukan.');
-      }
-      await assertScheduleAccess(client, existing.id_jadwal, req.user);
-
-      await client.query(
-        `UPDATE presensi
-         SET status_kehadiran = 'BELUM_ABSEN',
-             jam_masuk = NULL,
-             jam_keluar = NULL,
-             catatan_kegiatan = NULL
-         WHERE id = $1`,
-        [presensiId]
-      );
-      await recomputePayrollForSchedule(client, existing.id_jadwal);
-    });
-
+    await pool.query('DELETE FROM presensi WHERE id = $1', [presensiId]);
     res.json({
       success: true,
-      message: 'Presensi pertemuan berhasil direset ke BELUM_ABSEN dan rekap gaji diperbarui.',
+      message: 'Data presensi berhasil dihapus.',
+      data: { id: presensiId },
     });
   } catch (err) {
     next(err);

@@ -8,21 +8,14 @@ const {
   hashRefreshToken,
   getRefreshExpiryDate,
 } = require('../config/jwt');
-const {
-  AppError,
-  VALID_ROLES,
-  parseDynamicFields,
-  requireNonEmpty,
-  validateEmail,
-} = require('../utils/validation');
+const { AppError, requireNonEmpty } = require('../utils/validation');
 const { withTransaction } = require('../utils/dbHelpers');
 
 const SAFE_USER_COLUMNS =
-  'id, username, nama, role, nomor_induk, email, no_hp, dynamic_fields, created_at, updated_at';
+  'id, username, nama, role, status, telegram_id, foto_profil_url, is_profile_completed, dynamic_fields, created_at, updated_at';
 
 /**
- * Shared helper that issues a fresh JWT Access Token + rotated Refresh Token
- * and persists the hashed refresh token inside the active DB transaction.
+ * Issues a fresh JWT Access Token + rotated Refresh Token inside an active DB transaction.
  */
 async function issueSessionTokens(dbClient, user, familyId = crypto.randomUUID()) {
   const accessToken = signAccessToken(user);
@@ -46,59 +39,7 @@ function sanitizeUser(userRow) {
 }
 
 /**
- * POST /api/auth/register (FR-01, FR-03, FR-04)
- */
-async function register(req, res, next) {
-  try {
-    const username = requireNonEmpty(req.body.username, 'username').toLowerCase();
-    const password = requireNonEmpty(req.body.password, 'password');
-    if (password.length < 6 || password.length > 200) {
-      throw new AppError(400, 'VALIDATION_ERROR', 'Password harus antara 6 hingga 200 karakter.');
-    }
-    const nama = requireNonEmpty(req.body.nama, 'nama');
-    const nomorInduk = requireNonEmpty(req.body.nomor_induk, 'nomor_induk');
-    const email = validateEmail(req.body.email);
-    const noHp = requireNonEmpty(req.body.no_hp, 'no_hp');
-    const role = String(req.body.role || 'ASISTEN').trim().toUpperCase();
-    if (!VALID_ROLES.includes(role)) {
-      throw new AppError(400, 'VALIDATION_ERROR', 'Role harus ADMIN atau ASISTEN.');
-    }
-    const dynamicFields = parseDynamicFields(req.body.dynamic_fields);
-    const passwordHash = await bcrypt.hash(password, 10);
-
-    const result = await withTransaction(async (client) => {
-      const { rows: [created] } = await client.query(
-        `INSERT INTO users
-         (username, password_hash, nama, role, nomor_induk, email, no_hp, dynamic_fields)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
-         RETURNING ${SAFE_USER_COLUMNS}`,
-        [
-          username,
-          passwordHash,
-          nama,
-          role,
-          nomorInduk,
-          email,
-          noHp,
-          dynamicFields ? JSON.stringify(dynamicFields) : null,
-        ]
-      );
-      const tokens = await issueSessionTokens(client, created);
-      return { user: created, ...tokens };
-    });
-
-    res.status(201).json({
-      success: true,
-      message: 'Registrasi akun berhasil.',
-      data: result,
-    });
-  } catch (err) {
-    next(err);
-  }
-}
-
-/**
- * POST /api/auth/login (FR-02, FR-03, FR-04, FR-05)
+ * POST /api/auth/login (FR-02, FR-03) — Admin & ASDOS_INSTRUKTUR only (no self-register).
  */
 async function login(req, res, next) {
   try {
@@ -106,22 +47,20 @@ async function login(req, res, next) {
     const password = requireNonEmpty(req.body.password, 'password');
 
     const { rows: [user] } = await pool.query(
-      `SELECT id, username, password_hash, nama, role, nomor_induk, email, no_hp, dynamic_fields, created_at, updated_at
+      `SELECT id, username, password_hash, nama, role, status, telegram_id, foto_profil_url,
+              is_profile_completed, dynamic_fields, created_at, updated_at
        FROM users
-       WHERE LOWER(username) = $1 OR LOWER(email) = $1`,
+       WHERE LOWER(username) = $1`,
       [identifier]
     );
 
-    // Perform constant-time bcrypt comparison even on unknown accounts
     const dummyHash = '$2a$10$CwTycUXWue0Thq9StjUM0uJ8uP2oJ6s8j5C7aV8bR8G.4B4B1wX9q';
     const isMatch = await bcrypt.compare(password, user ? user.password_hash : dummyHash);
     if (!user || !isMatch) {
       throw new AppError(401, 'INVALID_CREDENTIALS', 'Username atau password salah.');
     }
 
-    const tokens = await withTransaction(async (client) => {
-      return issueSessionTokens(client, user);
-    });
+    const tokens = await withTransaction(async (client) => issueSessionTokens(client, user));
 
     res.json({
       success: true,
@@ -137,8 +76,7 @@ async function login(req, res, next) {
 }
 
 /**
- * POST /api/auth/refresh-token (FR-05, FR-06, FR-08)
- * Rotates refresh token atomically; revokes entire session family on replay.
+ * POST /api/auth/refresh-token (FR-03, FR-04)
  */
 async function refreshToken(req, res, next) {
   try {
@@ -156,7 +94,6 @@ async function refreshToken(req, res, next) {
       }
 
       if (tokenRow.revoked) {
-        // Replay detected: revoke the entire session family immediately (FR-06)
         await client.query(
           'UPDATE refresh_tokens SET revoked = TRUE WHERE family_id = $1',
           [tokenRow.family_id]
@@ -180,10 +117,7 @@ async function refreshToken(req, res, next) {
         throw new AppError(401, 'UNAUTHORIZED', 'Akun pengguna tidak ditemukan.');
       }
 
-      await client.query(
-        'UPDATE refresh_tokens SET revoked = TRUE WHERE id = $1',
-        [tokenRow.id]
-      );
+      await client.query('UPDATE refresh_tokens SET revoked = TRUE WHERE id = $1', [tokenRow.id]);
 
       const newTokens = await issueSessionTokens(client, user, tokenRow.family_id);
       return { user, ...newTokens };
@@ -200,7 +134,7 @@ async function refreshToken(req, res, next) {
 }
 
 /**
- * POST /api/auth/logout (FR-09)
+ * POST /api/auth/logout (FR-06)
  */
 async function logout(req, res, next) {
   try {
@@ -227,7 +161,7 @@ async function logout(req, res, next) {
             [Number(decoded.sub)]
           );
         } catch {
-          // Ignore expired/invalid token on logout; client still clears local session
+          // Ignore expired/invalid token on logout; client clears local session
         }
       }
     }
@@ -251,4 +185,4 @@ async function me(req, res) {
   });
 }
 
-module.exports = { register, login, refreshToken, logout, me };
+module.exports = { login, refreshToken, logout, me };
