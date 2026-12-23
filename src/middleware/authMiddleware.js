@@ -28,7 +28,9 @@ async function authMiddleware(req, res, next) {
 
     const userId = Number(decoded.sub);
     const { rows: [user] } = await pool.query(
-      'SELECT id, username, nama, role, nomor_induk, email, no_hp, dynamic_fields FROM users WHERE id = $1',
+      `SELECT id, username, nama, role, status, telegram_id, foto_profil_url,
+              is_profile_completed, dynamic_fields, created_at, updated_at
+       FROM users WHERE id = $1`,
       [userId]
     );
 

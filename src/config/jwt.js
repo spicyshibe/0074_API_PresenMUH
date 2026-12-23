@@ -15,6 +15,7 @@ function signAccessToken(user) {
       sub: String(user.id),
       username: user.username,
       role: user.role,
+      status: user.status || null,
     },
     ACCESS_SECRET,
     {

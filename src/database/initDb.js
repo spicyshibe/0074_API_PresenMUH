@@ -12,12 +12,9 @@ async function initDb() {
   try {
     client = await pool.connect();
     await client.query(sql);
-    console.log('PostgreSQL schema initialized successfully (6 tables ready).');
+    console.log('PostgreSQL v3.0 schema initialized successfully (8 tables ready).');
   } catch (err) {
     console.error('Schema initialization failed:', err.code || err.message);
-    if (err.code === '3D000') {
-      console.error('Hint: Database belum ada. Jalankan: createdb presenmuh_db (atau CREATE DATABASE presenmuh_db;)');
-    }
     process.exitCode = 1;
   } finally {
     if (client) client.release();

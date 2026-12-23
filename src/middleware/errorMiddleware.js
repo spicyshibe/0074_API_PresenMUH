@@ -21,6 +21,15 @@ function errorHandler(err, req, res, _next) {
     });
   }
 
+  if (err && err.name === 'MulterError') {
+    const code = err.code === 'LIMIT_FILE_SIZE' ? 'FILE_TOO_LARGE' : 'UPLOAD_ERROR';
+    const msg =
+      err.code === 'LIMIT_FILE_SIZE'
+        ? 'Ukuran berkas melebihi batas maksimal (2 MB).'
+        : `Gagal mengunggah berkas: ${err.message}`;
+    return res.status(400).json({ success: false, code, message: msg });
+  }
+
   if (err.type === 'entity.parse.failed' || err instanceof SyntaxError) {
     return res.status(400).json({
       success: false,

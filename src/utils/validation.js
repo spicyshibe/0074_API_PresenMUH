@@ -6,12 +6,12 @@ class AppError extends Error {
   }
 }
 
-const VALID_ROLES = ['ADMIN', 'ASISTEN'];
-const VALID_ATTENDANCE_STATUS = ['BELUM_ABSEN', 'HADIR', 'IZIN', 'SAKIT'];
-const VALID_PAYMENT_STATUS = ['BELUM_DIBAYAR', 'SUDAH_DIBAYAR'];
+const VALID_ROLES = ['ADMIN', 'ASDOS_INSTRUKTUR'];
+const VALID_TEACHER_STATUS = ['INSTRUKTUR', 'ASISTEN'];
+const VALID_HARI = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
 
 /**
- * Validates and normalizes DR-05 dynamic_fields JSON object:
+ * Validates and normalizes DR-02 dynamic_fields JSON object:
  * max 5 key/value pairs and max 1024 bytes serialized.
  */
 function parseDynamicFields(raw) {
@@ -32,7 +32,7 @@ function parseDynamicFields(raw) {
 
   const entries = Object.entries(parsed);
   if (entries.length > 5) {
-    throw new AppError(400, 'DYNAMIC_FIELDS_LIMIT', 'Maksimal 5 pasangan field dinamis per entitas (DR-05).');
+    throw new AppError(400, 'DYNAMIC_FIELDS_LIMIT', 'Maksimal 5 pasangan field dinamis per entitas (DR-02).');
   }
 
   const normalized = {};
@@ -49,7 +49,7 @@ function parseDynamicFields(raw) {
 
   const serialized = JSON.stringify(normalized);
   if (Buffer.byteLength(serialized, 'utf8') > 1024) {
-    throw new AppError(400, 'DYNAMIC_FIELDS_SIZE', 'Ukuran dynamic_fields maksimal 1 KB (DR-05).');
+    throw new AppError(400, 'DYNAMIC_FIELDS_SIZE', 'Ukuran dynamic_fields maksimal 1 KB (DR-02).');
   }
 
   return Object.keys(normalized).length === 0 ? null : normalized;
@@ -62,12 +62,12 @@ function requireNonEmpty(value, fieldName) {
   return String(value).trim();
 }
 
-function validateEmail(email) {
-  const clean = requireNonEmpty(email, 'email');
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
-    throw new AppError(400, 'VALIDATION_ERROR', 'Format email tidak valid.');
+function validateIntInRange(val, fieldName, min, max) {
+  const num = Number(val);
+  if (!Number.isInteger(num) || num < min || num > max) {
+    throw new AppError(400, 'VALIDATION_ERROR', `Field '${fieldName}' harus berupa bilangan bulat antara ${min} sampai ${max}.`);
   }
-  return clean.toLowerCase();
+  return num;
 }
 
 function validatePositiveInt(val, fieldName) {
@@ -91,15 +91,59 @@ function normalizeTime(timeStr, fieldName) {
   if (!/^\d{2}:\d{2}(:\d{2})?$/.test(clean)) {
     throw new AppError(400, 'VALIDATION_ERROR', `Format waktu '${fieldName}' harus HH:MM atau HH:MM:SS.`);
   }
+  const [hh, mm] = clean.split(':').map(Number);
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+    throw new AppError(400, 'VALIDATION_ERROR', `Jam atau menit pada '${fieldName}' tidak valid.`);
+  }
   return clean.length === 5 ? `${clean}:00` : clean;
 }
 
 function validateDateString(dateStr, fieldName) {
   const clean = requireNonEmpty(dateStr, fieldName);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
-    throw new AppError(400, 'VALIDATION_ERROR', `Format tanggal '${fieldName}' harus YYYY-MM-DD.`);
+  // Accept YYYY-MM-DD or dd/MM/yyyy and normalize to YYYY-MM-DD
+  if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
+    return clean;
+  }
+  const dmyMatch = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(clean);
+  if (dmyMatch) {
+    return `${dmyMatch[3]}-${dmyMatch[2]}-${dmyMatch[1]}`;
+  }
+  throw new AppError(400, 'VALIDATION_ERROR', `Format tanggal '${fieldName}' harus YYYY-MM-DD atau dd/mm/yyyy.`);
+}
+
+function validateYearMonth(ymStr, fieldName) {
+  const clean = requireNonEmpty(ymStr, fieldName);
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(clean)) {
+    throw new AppError(400, 'VALIDATION_ERROR', `Format '${fieldName}' harus YYYY-MM (contoh 2026-10).`);
   }
   return clean;
+}
+
+function getMonthEndDate(ymStr) {
+  const [year, month] = ymStr.split('-').map(Number);
+  const lastDay = new Date(year, month, 0).getDate();
+  return `${ymStr}-${String(lastDay).padStart(2, '0')}`;
+}
+
+function normalizeHari(hariStr) {
+  const clean = requireNonEmpty(hariStr, 'hari');
+  const match = VALID_HARI.find((h) => h.toLowerCase() === clean.toLowerCase());
+  if (!match) {
+    throw new AppError(400, 'VALIDATION_ERROR', `Hari harus salah satu dari: ${VALID_HARI.join(', ')}.`);
+  }
+  return match;
+}
+
+function normalizeTelegramId(raw) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return null;
+  }
+  const clean = String(raw).trim();
+  const formatted = clean.startsWith('@') ? clean : `@${clean}`;
+  if (formatted.length > 64) {
+    throw new AppError(400, 'VALIDATION_ERROR', 'Telegram ID maksimal 64 karakter.');
+  }
+  return formatted;
 }
 
 function parsePagination(query) {
@@ -108,6 +152,21 @@ function parsePagination(query) {
   const offset = (page - 1) * limit;
   return { page, limit, offset };
 }
+
+function timeToMinutes(hhmmss) {
+  const [h, m] = String(hhmmss || '00:00').split(':').map(Number);
+  return h * 60 + m;
+}
+
+const WEEKDAY_EN_TO_ID = {
+  Monday: 'Senin',
+  Tuesday: 'Selasa',
+  Wednesday: 'Rabu',
+  Thursday: 'Kamis',
+  Friday: 'Jumat',
+  Saturday: 'Sabtu',
+  Sunday: 'Minggu',
+};
 
 function getWibNow() {
   const now = new Date();
@@ -124,24 +183,37 @@ function getWibNow() {
     second: '2-digit',
     hour12: false,
   });
+  const dayEn = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Jakarta',
+    weekday: 'long',
+  }).format(now);
+
+  const tanggal = dateFmt.format(now);
   return {
-    tanggal: dateFmt.format(now),
+    tanggal,
     jam_masuk: timeFmt.format(now),
+    hari: WEEKDAY_EN_TO_ID[dayEn] || dayEn,
+    currentMonth: tanggal.slice(0, 7),
   };
 }
 
 module.exports = {
   AppError,
   VALID_ROLES,
-  VALID_ATTENDANCE_STATUS,
-  VALID_PAYMENT_STATUS,
+  VALID_TEACHER_STATUS,
+  VALID_HARI,
   parseDynamicFields,
   requireNonEmpty,
-  validateEmail,
+  validateIntInRange,
   validatePositiveInt,
   validateNonNegativeInt,
   normalizeTime,
   validateDateString,
+  validateYearMonth,
+  getMonthEndDate,
+  normalizeHari,
+  normalizeTelegramId,
   parsePagination,
+  timeToMinutes,
   getWibNow,
 };
