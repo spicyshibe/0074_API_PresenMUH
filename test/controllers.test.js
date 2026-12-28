@@ -119,3 +119,35 @@ test('User create returns one-time generated credentials without leaking passwor
     dbConfig.pool.connect = origConnect;
   }
 });
+
+test('errorHandler maps PostgreSQL schema mismatch (42703/42P01) to 503 DATABASE_SCHEMA_OUTDATED', () => {
+  const { errorHandler } = require('../src/middleware/errorMiddleware');
+
+  for (const pgCode of ['42703', '42P01']) {
+    let statusCode = 200;
+    let payload = null;
+    const origConsoleError = console.error;
+    console.error = () => {};
+    try {
+      errorHandler(
+        { code: pgCode, message: 'column "status" does not exist' },
+        { method: 'POST', originalUrl: '/api/auth/login' },
+        {
+          status(c) {
+            statusCode = c;
+            return this;
+          },
+          json(body) {
+            payload = body;
+          },
+        },
+        () => {}
+      );
+    } finally {
+      console.error = origConsoleError;
+    }
+    assert.equal(statusCode, 503);
+    assert.equal(payload.success, false);
+    assert.equal(payload.code, 'DATABASE_SCHEMA_OUTDATED');
+  }
+});

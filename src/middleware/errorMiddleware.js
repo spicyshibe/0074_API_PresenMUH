@@ -61,6 +61,15 @@ function errorHandler(err, req, res, _next) {
     });
   }
 
+  if (err.code === '42703' || err.code === '42P01') {
+    console.error(`[SCHEMA_OUTDATED] ${req.method} ${req.originalUrl}: ${err.code} ${err.message}`);
+    return res.status(503).json({
+      success: false,
+      code: 'DATABASE_SCHEMA_OUTDATED',
+      message: 'Skema database belum dimigrasi ke versi 3.0. Jalankan npm run db:reset && npm run seed.',
+    });
+  }
+
   console.error(`[ERROR] ${req.method} ${req.originalUrl}:`, err.code || err.message);
   return res.status(500).json({
     success: false,
