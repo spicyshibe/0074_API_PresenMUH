@@ -229,3 +229,55 @@ test('Express HTTP routes enforce auth, 8-column payroll without 8-cap, and INVA
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('GET /api/health reports 503 schema_outdated before v3.0 migration and 200 when ready', async () => {
+  const origQuery = dbConfig.pool.query.bind(dbConfig.pool);
+  const origConnect = dbConfig.pool.connect.bind(dbConfig.pool);
+
+  let schemaFlag = false;
+  const mockQuery = async (sql) => {
+    const s = String(sql).trim();
+    if (s.startsWith('SELECT 1')) return { rows: [{ '?column?': 1 }] };
+    if (s.includes("to_regclass('public.tarif_gaji')")) {
+      return {
+        rows: [
+          {
+            has_tarif: schemaFlag,
+            has_matakuliah: schemaFlag,
+            has_pengampu: schemaFlag,
+            has_v3_users: schemaFlag,
+          },
+        ],
+      };
+    }
+    return { rows: [] };
+  };
+
+  dbConfig.pool.query = mockQuery;
+  dbConfig.pool.connect = async () => ({ query: mockQuery, release: () => {} });
+
+  const app = require('../src/app');
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    const outdatedResp = await fetch(`${base}/api/health`);
+    assert.equal(outdatedResp.status, 503);
+    const outdatedBody = await outdatedResp.json();
+    assert.equal(outdatedBody.status, 'schema_outdated');
+    assert.equal(outdatedBody.database, 'connected');
+
+    schemaFlag = true;
+    const readyResp = await fetch(`${base}/api/health`);
+    assert.equal(readyResp.status, 200);
+    const readyBody = await readyResp.json();
+    assert.equal(readyBody.status, 'ok');
+    assert.equal(readyBody.schema, 'v3.0-ready');
+  } finally {
+    dbConfig.pool.query = origQuery;
+    dbConfig.pool.connect = origConnect;
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

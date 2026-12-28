@@ -60,4 +60,26 @@ async function testConnection() {
   }
 }
 
-module.exports = { pool, testConnection };
+/**
+ * Verifies that required PresenMUH v3.0 schema tables and columns are present.
+ */
+async function verifySchemaReady() {
+  const { rows: [row] } = await pool.query(`
+    SELECT
+      to_regclass('public.tarif_gaji') IS NOT NULL AS has_tarif,
+      to_regclass('public.matakuliah') IS NOT NULL AS has_matakuliah,
+      to_regclass('public.jadwal_pengampu') IS NOT NULL AS has_pengampu,
+      EXISTS (
+        SELECT 1
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'users'
+          AND column_name = 'status'
+      ) AS has_v3_users
+  `);
+  return Boolean(
+    row && row.has_tarif && row.has_matakuliah && row.has_pengampu && row.has_v3_users
+  );
+}
+
+module.exports = { pool, testConnection, verifySchemaReady };

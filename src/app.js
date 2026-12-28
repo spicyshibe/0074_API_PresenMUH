@@ -2,7 +2,7 @@ const express = require('express');
 const cors = require('cors');
 require('dotenv').config();
 
-const { testConnection } = require('./config/db');
+const { testConnection, verifySchemaReady } = require('./config/db');
 const { getWibNow } = require('./utils/validation');
 const { notFoundHandler, errorHandler } = require('./middleware/errorMiddleware');
 
@@ -44,11 +44,22 @@ app.get('/', (_req, res) => {
 app.get('/api/health', async (_req, res) => {
   try {
     await testConnection();
+    const schemaReady = await verifySchemaReady();
+    if (!schemaReady) {
+      return res.status(503).json({
+        success: false,
+        status: 'schema_outdated',
+        database: 'connected',
+        schema: 'outdated',
+        message: 'Skema database belum dimigrasi ke versi 3.0. Jalankan npm run db:reset && npm run seed.',
+      });
+    }
     const wib = getWibNow();
     res.json({
       success: true,
       status: 'ok',
       database: 'connected',
+      schema: 'v3.0-ready',
       timezone: 'Asia/Jakarta',
       server_date: wib.tanggal,
       server_time: wib.jam_masuk,
